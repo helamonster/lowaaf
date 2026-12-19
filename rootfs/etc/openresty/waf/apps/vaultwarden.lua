@@ -1177,6 +1177,12 @@ return {
     { name = "keys update", method = "POST", path = [[^/api/accounts/keys$]],
       content_type = "application/json",
       json = asym_keys_body },
+    -- KeyIdData: the user key ID is 32 lowercase hexadecimal characters.
+    { name = "user key id", method = "POST", path = [[^/api/accounts/key-management/user-key-id$]],
+      content_type = "application/json",
+      json = T.object({
+        userKeyId = T.string({ min=32, max=32, match=[[^[0-9a-f]{32}$]] }),
+      }, { required = { userKeyId=true } }) },
 
     -- Verification
     { name = "security stamp",  method = "POST", path = [[^/api/accounts/security-stamp$]],
