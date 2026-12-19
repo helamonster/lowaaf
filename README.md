@@ -6,7 +6,7 @@
 
 ## What Is It?
 
-LOWAAF is a lightweight, high-performance web application and API firewall framework that runs inside [OpenResty](https://openresty.org) (the Nginx/Lua platform). It sits in front of your web applications as a reverse proxy and enforces a strict, declarative security policy on every incoming HTTP request — validating the method, URI, headers, and request body before the request ever reaches your application.
+LOWAAF is a web application and API firewall framework that runs inside [OpenResty](https://openresty.org) (the Nginx/Lua platform). It sits in front of web applications as a reverse proxy and applies a declarative policy to requests routed through it, checking the method, URI, and configured header, query, and body rules before forwarding them to the application.
 
 Unlike traditional WAFs, LOWAAF is built on a **Positive Security Model**: every request is **denied by default**. A request is only permitted if it explicitly matches a declared route *and* passes all configured validation checks. There is no blacklist, no signature database, and no pattern matching against known exploits. Instead, you define exactly what your application is allowed to receive — and everything else is rejected.
 
@@ -22,20 +22,11 @@ This framework is the result of formalizing that idea into a reusable, extensibl
 
 ---
 
-## The Problem with Blacklist-Based WAFs
+## The Design Tradeoff
 
-Most popular WAFs — including [ModSecurity](https://github.com/owasp-modsecurity/ModSecurity), [Coraza](https://coraza.io/), and threat intelligence platforms like [CrowdSec](https://www.crowdsec.net/) — operate on a **blacklist model**. They maintain a database of known attack signatures and block requests that match those patterns. The most widely deployed rule set for this approach is the [OWASP Core Rule Set (CRS)](https://owasp.org/www-project-modsecurity-core-rule-set/).
+Signature-based rules can provide broad protection without a detailed application policy. LOWAAF takes an application-specific approach: it can reject requests that fall outside a policy even when no attack signature exists. The tradeoff is that policies must be maintained as applications and clients change.
 
-OWASP and the CRS are genuinely valuable. The OWASP Foundation does important work documenting common vulnerabilities and attack categories (the OWASP Top 10, for example, is an essential reference for any developer or administrator). The CRS provides broad, immediately deployable protection against a wide range of generic attacks — SQL injection, cross-site scripting, path traversal, and more — without requiring any knowledge of the specific application being protected.
-
-**But blacklist-based protection has fundamental limitations:**
-
-- **It only blocks what it already knows.** Zero-day exploits, novel attack techniques, and application-specific vulnerabilities are invisible to a signature database until someone writes a rule for them — after the fact.
-- **It generates false positives.** Generic rules that don't understand your application's specific API will block legitimate traffic, requiring constant tuning and exceptions.
-- **It assumes the application's attack surface is fixed and well-understood.** In practice, popular applications like WordPress, Drupal, Joomla, and countless plugins and themes have a long and ongoing history of critical vulnerabilities. New CVEs appear regularly. A blacklist WAF is always playing catch-up.
-- **It provides no protection against application-specific logic flaws** — endpoints that accept unexpected parameters, fields that accept out-of-range values, or request shapes that the application mishandles.
-
-The headline vulnerabilities affecting WordPress and its ecosystem are a clear illustration: despite mature WAF coverage, WordPress sites are compromised constantly — because each new plugin, each new version, each new integration introduces new attack surface that generic rules can't anticipate.
+A policy can reduce exposure to unexpected request shapes, but it cannot guarantee that an allowed request is safe. Legitimate traffic can also be blocked if a route or schema is incomplete, so new and substantially changed policies are exercised in log mode before enforcement.
 
 ---
 
@@ -215,7 +206,7 @@ A recent offline run covered **2,108 routes and 209,674 cases** across all four 
 
 ### Online tests (live Docker stack)
 
-`online-test-full` runs the same cases against the actual WAF inside OpenResty, sending real HTTP requests and inspecting the `X-WAF: block` response header to distinguish WAF denials from application responses:
+`online-test-full` sends real HTTP requests through the WAF inside OpenResty and inspects the `X-WAF: block` response header to distinguish WAF denials from application responses:
 
 ```bash
 bash tools.sh docker-test-up          # start OpenResty + Vaultwarden + MediaWiki + Gitea
@@ -275,7 +266,7 @@ The Docker stack exposes six ports:
 
 | Application | Status | Notes |
 |---|---|---|
-| [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `block` mode | 289 routes; cipher, login, send, admin schemas; UA restriction |
+| [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `block` mode | 289 routes; compatibility with Vaultwarden 1.37.5 is being audited |
 | [MediaWiki](https://www.mediawiki.org) | `block` mode | 204 routes; index.php / api.php / load.php, mostly generated from a live `action=paraminfo` introspection dump |
 | [Jellyfin](https://github.com/jellyfin/jellyfin) | `block` mode | 366 routes; library, playback, session, admin schemas |
 | [Gitea](https://gitea.com) | `log` mode | 1,249 routes covering the REST API, web UI, and git smart-HTTP/LFS; requires real-traffic validation |
@@ -287,6 +278,7 @@ The Docker stack exposes six ports:
 This project is actively being developed and improved. Planned work includes:
 
 - **Gitea validation** — exercise the REST API, web UI, and git smart-HTTP/LFS policies against real traffic and refine them before switching from log mode
+- **Vaultwarden compatibility** — continue the audit against Vaultwarden 1.37.5
 - **More application policies** — WordPress, Nextcloud, and others migrated to the framework
 - **Stricter schemas** — deeper JSON validation on more endpoints as real-traffic log analysis reveals actual request shapes
 - **Rate limiting integration** — per-route and per-client request rate limits
