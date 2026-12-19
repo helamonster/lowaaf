@@ -172,7 +172,7 @@ return {
       content_type = "application/json",
       json = T.object({
         username = T.email(),
-        password = T.string({ min=8, max=1024 }),
+        password = T.string({ max=1024 }),
       }),
     },
     {
@@ -239,6 +239,7 @@ The runner uses a mock of the OpenResty `ngx` API so tests run entirely in `rest
 bash tools.sh offline-test              # all apps
 bash tools.sh offline-test vaultwarden  # one app
 bash test/repeated_http.sh              # real OpenResty repeated-parameter checks
+python3 test/test_gitea_password_generation.py  # generator password-bound checks
 ```
 
 For each route the suite:

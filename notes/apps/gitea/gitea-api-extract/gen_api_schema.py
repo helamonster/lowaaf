@@ -138,6 +138,13 @@ def string_validator_lua(prop, field_name, rules_by_name):
     opts = []
     max_size = rules_by_name.get("MaxSize")
     min_size = rules_by_name.get("MinSize")
+    # Password strength and minimum length belong to the application. Allow
+    # empty password values through the WAF even if an upstream binding rule
+    # specifies a minimum, while preserving the maximum size bound.
+    normalized_name = field_name.lower().replace("_", "")
+    if ("password" in normalized_name or "passphrase" in normalized_name or
+            normalized_name in ("pw", "newpw", "currentpw", "pwd", "retype")):
+        min_size = None
     in_rule = rules_by_name.get("In")
     is_username = "Username" in rules_by_name
     is_email = "Email" in rules_by_name
