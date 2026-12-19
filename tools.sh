@@ -66,7 +66,8 @@ Subcommands:
 
   diff                   Diff WAF sources against the deployed copy in /etc/openresty/waf/
   deploy                 rsync WAF sources to /etc/openresty/waf/ and restart openresty
-  show-claude-md         Pretty-print CLAUDE.md with syntax highlighting
+  show-agents-md         Pretty-print AGENTS.md with syntax highlighting
+  show-claude-md         Alias for show-agents-md
   migrate-to-github      Add GitHub remote and push main branch
 
   -- MediaWiki extraction pipeline: scripts live in notes/apps/mediawiki/,
@@ -311,9 +312,9 @@ case "$1" in
 	;;
 
 
-	"show-claude-md")
+	"show-agents-md"|"show-claude-md")
 
-		highlight -O xterm256 --syntax markdown CLAUDE.md
+		highlight -O xterm256 --syntax markdown AGENTS.md
 
 	;;
 

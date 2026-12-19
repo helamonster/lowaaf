@@ -343,4 +343,4 @@ lua_package_path "/path/to/waf/?.lua;;";
 
 **Jeremy Bryan Smith** — [jeremybryansmith.com](https://jeremybryansmith.com) — helamonster@gmail.com
 
-Developed with assistance from [Claude](https://claude.ai) (Anthropic).
+Developed with assistance from [Claude](https://claude.ai) (Anthropic) and [Codex](https://openai.com/codex/) (OpenAI).
