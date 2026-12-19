@@ -747,7 +747,7 @@ end)()
 return {
   name = "mediawiki",
   mode = "block",   -- switch to "block" after validating against real traffic
-  verbose = 2,
+  verbose = 0,
 
   defaults = {
     max_body        = 4 * 1024 * 1024,

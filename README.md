@@ -72,6 +72,17 @@ location /
 }
 ```
 
+### Log verbosity
+
+Each app policy can set `verbose` to control the detail included in WAF logs:
+
+- `0` (default) omits verbosity-controlled request values from validation messages.
+- `1` also includes rejected header values and query values on routes that disallow query parameters.
+- `2` adds validator value details and logs allowed headers and query values at the INFO level, when INFO logging is enabled.
+
+For troubleshooting, set the desired level in the app policy and reload OpenResty. Higher verbosity can expose credentials and other sensitive data; protect the logs and return to `0` when detailed debugging is no longer needed. Level `0` is not a guarantee that logs contain no sensitive data: some diagnostics include values regardless of verbosity, and OpenResty or proxy access logs can include request URIs and query strings.
+
+
 ---
 
 ## Framework Structure

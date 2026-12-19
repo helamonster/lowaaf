@@ -669,7 +669,7 @@ local vw_org_api_key_header = T.bearer_jwt({
 return {
   name    = "vaultwarden",
   mode = "block",   -- flip to "block" after validating against real traffic
-  verbose = 2,
+  verbose = 0,
   -- Global kill-switch for every opts.required check in this app's schemas
   -- (see types.lua T.object / core.lua). Flip to false as a safety valve if a
   -- newly-added required field starts producing false positives before you

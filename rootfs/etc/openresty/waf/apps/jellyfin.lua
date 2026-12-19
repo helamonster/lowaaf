@@ -1156,7 +1156,7 @@ jf_base_item_dto = T.object({
 return {
   name = "jellyfin",
   mode = "block",   -- switch to "block" after validating against real traffic
-  verbose = 2,
+  verbose = 0,
 
   defaults = {
     max_body        = 10 * 1024 * 1024,
