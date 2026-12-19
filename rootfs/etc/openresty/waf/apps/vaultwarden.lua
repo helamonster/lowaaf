@@ -67,6 +67,20 @@ local function ua_any_known()
   })
 end
 
+-- Android's image loader may use a Dalvik UA when fetching vault icons.
+-- Keep this exception on the icon route; the UA does not identify an app.
+local function ua_icon()
+  local known = ua_any_known()
+  local dalvik = T.string({ max = 512, match = [[(?i)^Dalvik/[0-9]+(?:\.[0-9]+)* \(Linux; U; Android [^\x00-\x1f\x7f()]+\)$]] })
+  return T.with_check(T.string({ max = 512 }), function(v, path)
+    if known(v, path) or dalvik(v, path) then return true end
+    return false, path .. ": unrecognized Bitwarden client user-agent"
+  end, {
+    { value = "BadBot/1.0", label = "unrecognized UA" },
+    { value = "Dalvik/2.1.0 (Linux; U; Windows 11)", label = "non-Android Dalvik UA" },
+  })
+end
+
 -- ---------------------------------------------------------------------------
 -- shared type aliases
 -- ---------------------------------------------------------------------------
@@ -1899,7 +1913,8 @@ return {
 
     -- ICONS -----------------------------------------------------------------
 
-    { name = "icons",              method = "GET", path = [[^/icons/[^/]+/icon\.png$]],    no_body = true },
+    { name = "icons",              method = "GET", path = [[^/icons/[^/]+/icon\.png$]],    no_body = true,
+      headers = { ["User-Agent"] = ua_icon() } },
     { name = "change-password-uri", method = "GET", path = [[^/icons/change-password-uri$]], no_body = true },
 
     -- NOTIFICATIONS (WebSocket) ---------------------------------------------
