@@ -43,15 +43,15 @@ The headline vulnerabilities affecting WordPress and its ecosystem are a clear i
 
 LOWAAF takes the opposite approach. Rather than asking *"does this request look malicious?"*, it asks *"is this request something my application should ever receive?"*
 
-This is the **Whitelist Approach**: every route, every method, every header, every request body field is explicitly declared in a policy file. If a request doesn't match the declared policy, it is denied — regardless of whether it looks like an attack.
+This is the **Whitelist Approach**: policies declare allowed routes and methods, with configurable validation for headers, query parameters, and body fields. In block mode, requests that do not match the configured policy are denied, regardless of whether they look like an attack.
 
 This approach aligns with **Zero Trust** principles: no request is trusted by default, and every request must prove it belongs before it is forwarded to the application. The framework doesn't trust the client, it doesn't trust that the request is well-formed, and it doesn't trust that the application will handle unexpected input safely.
 
 The practical effect is significant:
 
-- **Unknown attack vectors are blocked automatically.** If an attacker discovers a new vulnerability that requires sending an unexpected parameter, an unexpected header, or a request to an undeclared endpoint — LOWAAF blocks it, even with no knowledge of the vulnerability.
-- **The policy is readable and auditable.** The security posture of an application is defined entirely in a single, human-readable Lua file. You can read it, review it, and understand exactly what the firewall permits.
-- **False positives are near zero.** Because the policy is specific to the application, legitimate traffic is defined by the policy itself.
+- **Some unknown attack vectors can be blocked without attack-specific signatures.** For example, a request requiring an undeclared route or field can be denied. A vulnerability triggered through an allowed request may still reach the application.
+- **The policy is readable and auditable.** Application policies use human-readable Lua declarations, including generated modules for larger applications. They can be reviewed to understand what the firewall permits.
+- **False positives can be reduced through application-specific tuning.** Policies must be kept in sync with the application and its clients; legitimate requests can be blocked when routes or schemas are incomplete.
 - **Protection is application-aware.** The policy can validate not just that a field is present, but its type, length, format, and allowed values — providing deep request inspection that generic WAFs cannot achieve.
 
 ---
@@ -143,7 +143,7 @@ T.bearer_token()             -- Authorization: Bearer format
 
 ### App Policy Files — Declarative and Readable
 
-Each application firewall is a single Lua file that returns a policy table. It contains no parsing logic — only declarations. The framework handles all parsing, validation, and enforcement.
+Each application policy returns a Lua table of routes and validators. Larger policies may assemble that table from generated or shared modules. The framework handles request parsing, validation, and enforcement.
 
 ```lua
 local T = require "waf.types"
@@ -211,7 +211,7 @@ For each route the suite:
 9. Tests form/query-string schema invalids
 10. Tests malformed JSON and malformed form bodies
 
-Across all four policies the offline suite generates **~149,000 test cases** covering 1,112 routes (MediaWiki: ~108,000 cases / 204 routes; Vaultwarden: ~25,000 cases / 270 routes; Gitea: ~11,800 cases / 482 routes, REST API v1 only; Jellyfin: ~3,600 cases / 156 routes).
+A recent offline run covered **2,108 routes and 209,674 cases** across all four policies: 209,670 passed and four were skipped. Counts change as policies and generated tests evolve.
 
 ### Online tests (live Docker stack)
 
@@ -259,14 +259,15 @@ bash tools.sh online-test-cli
 
 Apps whose route table is generated (mediawiki, gitea) each get their own `<app>-regen-all` command (`mw-regen-all`, `gitea-regen-all`) that re-runs extraction → generation → verification → offline-test in one shot — see `bash tools.sh` for the complete list, including each generator's individual steps.
 
-The Docker stack exposes five ports:
+The Docker stack exposes six ports:
 - `8080` — HTTP → redirects to HTTPS
 - `8443` — HTTPS (used by `bw` CLI and browser)
 - `8888` — plain HTTP WAF listener, Vaultwarden backend
 - `8889` — plain HTTP WAF listener, real MediaWiki (PHP-FPM + SQLite) backend
 - `8890` — plain HTTP WAF listener, real Gitea backend
+- `8892` — plain HTTP WAF listener, real Jellyfin backend
 
-(`8888`–`8890` skip the TLS handshake so `online-test-full` runs fast — a few seconds to a couple minutes instead of tens of minutes.)
+(`8888`, `8889`, `8890`, and `8892` skip the TLS handshake so `online-test-full` runs fast — a few seconds to a couple minutes instead of tens of minutes.)
 
 ---
 
@@ -274,10 +275,10 @@ The Docker stack exposes five ports:
 
 | Application | Status | Notes |
 |---|---|---|
-| [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `block` mode | 270 routes; cipher, login, send, admin schemas; UA restriction; ~25k test cases |
-| [MediaWiki](https://www.mediawiki.org) | `block` mode | 204 routes; index.php / api.php / load.php, mostly generated from a live `action=paraminfo` introspection dump; ~108k test cases |
-| [Jellyfin](https://github.com/jellyfin/jellyfin) | `block` mode | 156 routes; library, playback, session, admin schemas; ~3.6k test cases |
-| [Gitea](https://gitea.com) | `log` mode — Phase 1 (REST API v1) | 482 routes, generated from Gitea's own checked-in Swagger spec; web UI and git smart-HTTP/LFS are later phases, not yet covered; ~11.8k test cases |
+| [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `block` mode | 289 routes; cipher, login, send, admin schemas; UA restriction |
+| [MediaWiki](https://www.mediawiki.org) | `block` mode | 204 routes; index.php / api.php / load.php, mostly generated from a live `action=paraminfo` introspection dump |
+| [Jellyfin](https://github.com/jellyfin/jellyfin) | `block` mode | 366 routes; library, playback, session, admin schemas |
+| [Gitea](https://gitea.com) | `log` mode | 1,249 routes covering the REST API, web UI, and git smart-HTTP/LFS; requires real-traffic validation |
 
 ---
 
@@ -285,33 +286,33 @@ The Docker stack exposes five ports:
 
 This project is actively being developed and improved. Planned work includes:
 
-- **Gitea web UI + git smart-HTTP/LFS** — Phase 1 (REST API v1) is done; the browser-facing routes/forms and the actual git clone/push/LFS protocol are separate, not-yet-started phases
+- **Gitea validation** — exercise the REST API, web UI, and git smart-HTTP/LFS policies against real traffic and refine them before switching from log mode
 - **More application policies** — WordPress, Nextcloud, and others migrated to the framework
 - **Stricter schemas** — deeper JSON validation on more endpoints as real-traffic log analysis reveals actual request shapes
 - **Rate limiting integration** — per-route and per-client request rate limits
 - **IPv6 CIDR support** — IP allowlists currently handle IPv4 only
 - **Response filtering** — optionally inspect and sanitize upstream responses
 - **More validator helpers** — additional `T.*` factories for common patterns (JWT validation, API key formats, common header value shapes)
-- ~~**Testing infrastructure**~~ *(done — offline + online test suites, ~149k cases across all four policies)*
+- ~~**Testing infrastructure**~~ *(done — offline and online test suites across all four policies)*
 - ~~**Jellyfin & MediaWiki policies**~~ *(done — both migrated to the declarative framework with full offline test coverage)*
 - ~~**Query string validation**~~ *(done — every app validates query parameters the same way as JSON/form bodies)*
-- ~~**Gitea REST API v1**~~ *(done — 482 generated routes, see Current Application Policies)*
+- ~~**Gitea REST API v1**~~ *(done — generated REST API routes, see Current Application Policies)*
 
 ---
 
 ## Policy Files as API Documentation
 
-A LOWAAF policy file does something valuable beyond security enforcement: it serves as the **authoritative, executable specification of an application's API**.
+A LOWAAF policy is an **executable specification of the request surface it covers**. It can document the intended external contract, although it may not describe every endpoint or every constraint enforced by the application.
 
-Every route your application exposes, every HTTP method it accepts, every header it expects, every field it reads from a request body — all of it is declared explicitly, in one place, in human-readable form. When the policy is running in `block` mode, that declaration isn't just documentation — it is the enforced contract between the outside world and your application.
+The policy declares allowed routes and methods, and can specify permitted headers, query parameters, and body fields. In `block` mode, these declarations are enforced for requests that pass through LOWAAF; the precision of that contract depends on the policy.
 
 This has significant implications for both existing and new applications:
 
-- **Existing applications** often have undocumented, untested, or forgotten endpoints. Writing a LOWAAF policy forces a complete audit of the actual API surface. Any endpoint that can't be declared precisely is an endpoint that isn't understood — and that's exactly where vulnerabilities hide.
-- **New applications** should have a LOWAAF policy written alongside the API itself, as a first-class artifact of development. The policy defines what the API is *supposed* to accept, with no ambiguity. It prevents scope creep and accidental exposure of unintended functionality.
+- **Existing applications** often have undocumented, untested, or forgotten endpoints. Writing a LOWAAF policy encourages an audit of the API surface and highlights endpoints or request fields that need further investigation.
+- **New applications** should have a LOWAAF policy written alongside the API itself, as a first-class artifact of development. The policy can document what the API is intended to accept and help catch accidental exposure of unintended functionality.
 - **Third-party and open-source applications** benefit from community-maintained policies in this repository: when the upstream application ships an update, the policy can be reviewed against the changelog to determine whether new routes or parameters need to be declared — a structural prompt to audit every change.
 
-The practice of writing a policy for every web application you deploy — whether you built it yourself or installed it from upstream — is strongly recommended. It removes ambiguity, creates a verifiable record of intent, and provides a security guarantee that no amount of code review alone can match: the application *cannot* receive a request that wasn't explicitly anticipated.
+The practice of writing a policy for every web application you deploy — whether you built it yourself or installed it from upstream — is strongly recommended. It creates a verifiable record of intent. In block mode, requests passing through LOWAAF must satisfy the configured policy before reaching the application. Protection depends on the policy's coverage and strictness, and on traffic being routed through the firewall.
 
 ---
 
@@ -330,11 +331,11 @@ If you self-host any of the applications covered by this project, you benefit di
 ## Requirements
 
 - [OpenResty](https://openresty.org) (any recent version with LuaJIT)
-- The `lua_package_path` directive configured to include the `waf/` directory:
+- The `lua_package_path` directive configured to include the directory containing `waf/`:
 
 ```nginx
 # in the http {} block of nginx.conf
-lua_package_path "/path/to/waf/?.lua;;";
+lua_package_path "/path/to/parent/?.lua;;";
 ```
 
 ---

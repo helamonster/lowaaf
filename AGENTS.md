@@ -2,10 +2,10 @@
 
 A **positive-security Web Application and API Firewall (WAAAPI)** framework for OpenResty, plus per-application policy definitions built on top of it.
 
-The security model is **deny-by-default**: every request must match a declared route and pass schema validation, or it is blocked. This is deliberately stricter than signature-based WAFs (ModSecurity/OWASP CRS) — it whitelists the known-good API surface rather than blacklisting known-bad patterns.
+The security model is **deny-by-default**: in block mode, requests passing through LOWAAF must match a declared route and pass its configured validation. Policies whitelist an intended API surface rather than blacklisting known-bad patterns; their coverage and schema strictness vary.
 
 
-## Project layout (target state)
+## Project layout
 
 ```
 rootfs/etc/openresty/waf/
@@ -15,6 +15,9 @@ rootfs/etc/openresty/waf/
     vaultwarden.lua # declarative route+schema policy for Vaultwarden
     jellyfin.lua    # declarative route+schema policy for Jellyfin
     mediawiki.lua   # declarative route+schema policy for MediaWiki
+    gitea.lua       # REST API, web UI, and git smart-HTTP/LFS policy
+    mediawiki/      # generated MediaWiki policy modules
+    gitea/          # generated Gitea policy modules
 ```
 
 The nginx config for each application loads the framework with two lines:
@@ -47,22 +50,13 @@ Returns a table `T` of factory functions. Each factory returns a `function(value
 
 ### core.lua — engine
 
-`core.run(app)` executes in order:
-1. Global method check against `app.defaults.allowed_methods`
-2. Route match (first `methods`+`paths` pair that matches wins)
-3. IP allowlist check (`route.allow_ips`)
-4. Content-type check (`route.content_types`)
-5. Body-size check (`route.max_body` or `app.defaults.max_body`)
-6. No-body enforcement (`route.no_body = true`)
-7. JSON schema validation (`route.json_schemas`) — tries each schema, passes if any matches
-8. Form schema validation (`route.form_schemas`) — same
-9. If no route matched → deny 404
+`core.run(app)` checks the global method and finds the first matching route. It then checks the client IP, query parameters, headers, and body against the applicable policy. Body checks include content type, size, no-body enforcement, and configured JSON or form schemas. An unmatched route is denied with 404 in block mode.
 
 In `mode = "log"` the engine logs what would be denied but does not block. `mode = "block"` is the project default (including the engine's own fallback when `app.mode` is unset) — a new or heavily-revised app policy should be deliberately set to `mode = "log"` first and run against real traffic until false positives stop surfacing, then switched to `block` (or have the line removed, since `block` is now the default).
 
 ### apps/<name>.lua — app policy
 
-App files contain **only** declarative data — no parsing logic. Shape:
+App policies assemble declarative routes and validators; larger policies may load generated modules. Basic shape:
 
 ```lua
 local T = require "waf.types"
@@ -107,11 +101,13 @@ Route fields all support **singular or plural aliases** (`method`/`methods`, `pa
 8. Run in `mode = "log"` against real traffic, then flip to `mode = "block"` (the project default)
 
 
-## Existing proof-of-concept
+## Testing and generated policies
 
-`rootfs/` contains a working but pre-framework PoC for Jellyfin and MediaWiki. It uses a flat policy table with `validator` callbacks rather than the declarative DSL described above. It also includes IP-banning via a FIFO pipe to ipset on denied requests — a useful feature to carry into the framework as an optional deny hook.
+`bash tools.sh offline-test [app]` runs the mock-based suite, and `bash tools.sh online-test-full [app]` runs against the Docker stack. See `README.md` and `bash tools.sh` for setup and command details.
 
-The PoC is useful as a reference for what endpoints each app actually uses, but the architecture should converge toward the framework layout above.
+MediaWiki and Gitea use generated route modules. Their extraction and generation tools live under `notes/apps/`; use the appropriate regeneration commands in `tools.sh` when changing generated output.
+
+`core.ipset_deny_hook` provides an optional IP-ban hook for deployments that configure ipset.
 
 
 ## Deployment context
