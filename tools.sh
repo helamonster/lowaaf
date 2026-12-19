@@ -276,6 +276,7 @@ case "$1" in
 		shift
 		APP="$1"
 		resty -I rootfs/etc/openresty test/verbosity.lua || exit 1
+		resty -I rootfs/etc/openresty test/repeated.lua || exit 1
 		if [ -z "$APP" ] || [ "$APP" = "all" ] ; then
 
 			# Run every app, but tee each run's output through a scratch file

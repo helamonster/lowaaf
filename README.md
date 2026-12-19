@@ -134,6 +134,7 @@ T.email()
 T.nullable(T.uuid())
 T.array(T.uuid(), { max=200 })
 T.object({ name = T.string({ max=256 }), active = T.boolean() })
+T.repeated(T.string({ max=64 }), { max=10 }) -- repeated query/form field
 
 -- HTTP helpers
 T.common_request_headers()   -- standard browser header name list
@@ -186,6 +187,44 @@ return {
 
 For a small application, the whole policy is one hand-written file like the one above. For a large one, hand-writing hundreds of routes stops being practical — MediaWiki's and Gitea's policies are instead mostly **generated** from the upstream application's own source (a live introspection API for MediaWiki's `api.php`, a checked-in Swagger spec for Gitea's REST API), with only the genuinely app-specific parts — shared field definitions, header rules, route assembly — hand-maintained in `apps/<name>.lua`. The generated pieces still return the exact same declarative shape shown above; nothing about `core.lua` or `types.lua` changes to support this, it's purely a difference in how the `routes` table gets built.
 
+### Repeated query and form parameters
+
+Policies can opt in to duplicate handling separately for query parameters and form fields, at the app `defaults` level or on an individual route. A route setting overrides the app default:
+
+```lua
+{
+  name = "search",
+  method = "GET",
+  path = [[^/search$]],
+  repeated_query = "validate",
+  query = T.object({
+    tag = T.repeated(T.string({ max=64 }), { max=10 }),
+  }),
+  no_body = true,
+}
+```
+
+The available `repeated_query` and `repeated_form` modes are:
+
+- `"observe"` logs detected repetitions without changing the existing validation or enforcement behavior. Its warning identifies the parameter but does not add its values to the message.
+- `"reject"` rejects repeated fields, including identical values. Query repetition can be rejected on a route without a query schema; form handling requires a form schema.
+- `"validate"` allows repetition only for fields explicitly declared with `T.repeated`; each value must pass its validator and the required `max` limits the number of occurrences. Other fields remain single-valued. A query or form schema is required.
+- `"off"` disables an inherited app default for that route and retains the legacy behavior.
+
+For example, `repeated_query = "reject"` on the app defaults checks each matched route's query string and denies duplicate names when the app is in block mode. A route can override that setting. A policy can instead use `"validate"` on routes that intentionally accept repeated values, with `T.repeated` declaring which fields may repeat.
+
+Without one of these settings, existing behavior is unchanged: repeated query values are flattened to the first value when a query schema is checked, and forms are handled by their existing schemas. The selected mode does not override the app's `log` or `block` mode: in log mode, violations are reported and requests continue upstream.
+
+`T.repeated` accepts a single value or a list, as returned by OpenResty for repeated fields. A custom cross-field validator receives that original scalar-or-list shape. `T.array` and `T.any` do not implicitly permit repeated fields in `"validate"` mode. Requests are forwarded unchanged; validation does not rewrite them.
+
+For an upstream that treats different names as the same field, set `query_repeat_aliases` or `form_repeat_aliases` on the route or in `defaults`, for example `{{ "grant_type", "granttype" }}`. Names in these explicit groups are compared case-insensitively after decoding. In `"reject"` mode a collision is rejected; `"validate"` also rejects different aliases appearing together because their upstream interpretation may be ambiguous. Alias groups detect collisions; they do not automatically add names to a schema.
+
+When repeat handling is enabled, query parsing is limited to 100 arguments and URL-encoded form parsing to 200 fields; opt-in multipart enforcement permits up to 200 parts. `"reject"` and `"validate"` reject truncated parses. `"observe"` reports exceeded limits and preserves legacy behavior, including its existing parser limits. Legacy routes without an opt-in retain their existing parsing behavior. Opt-in multipart enforcement uses a conservative parser and rejects ambiguous or malformed multipart syntax; it validates file-part filenames, not file contents. Test actual clients before enabling it on uploads.
+
+Vaultwarden currently observes repeated query parameters and login-form aliases without enabling new duplicate enforcement. Existing form schemas can still reject duplicates as before. Observe real traffic before changing these settings to an enforcing mode. As with other warnings, OpenResty may attach the request URI to its error log; protect logs that may contain sensitive query parameters.
+
+Only parameters actually sent in the HTTP request are checked. In a URL such as `https://example.com/#/vault?tag=a&tag=b`, the portion after `#` is a browser fragment and is not sent to OpenResty. To test a repeated query parameter, it must appear before `#`, for example `https://example.com/?tag=a&tag=b#/vault`. Observation of duplicates does not by itself reject unknown query names: that requires a query schema or `no_query` on the matched route.
+
 ---
 
 ## Testing
@@ -199,6 +238,7 @@ The runner uses a mock of the OpenResty `ngx` API so tests run entirely in `rest
 ```bash
 bash tools.sh offline-test              # all apps
 bash tools.sh offline-test vaultwarden  # one app
+bash test/repeated_http.sh              # real OpenResty repeated-parameter checks
 ```
 
 For each route the suite:

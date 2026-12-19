@@ -160,6 +160,10 @@ local function raw_valid(meta)
   elseif t == "with_check" then
     return meta.base_meta and raw_valid(meta.base_meta) or nil
 
+  elseif t == "repeated" then
+    local inner_meta = meta.inner and REG[meta.inner]
+    return inner_meta and raw_valid(inner_meta) or nil
+
   elseif t == "array" then
     if opts.min and opts.min > 0 then
       local inner_meta = meta.inner and REG[meta.inner]
@@ -289,6 +293,14 @@ local function raw_valids(meta)
     -- that single-field substitution cannot produce.
     for _, hint in ipairs(meta.valid_hints or {}) do
       add(hint.value, hint.label)
+    end
+
+  elseif t == "repeated" then
+    local inner_meta = meta.inner and REG[meta.inner]
+    local elem = inner_meta and raw_valid(inner_meta)
+    if elem ~= nil then
+      add(elem, "single value")
+      if opts.max >= 2 then add({ elem, elem }, "two values") end
     end
 
   elseif t == "array" then
@@ -500,6 +512,20 @@ local function raw_invalids(meta)
     if inner_meta then
       for _, pair in ipairs(raw_invalids(inner_meta)) do
         add(pair.value, "nullable inner: " .. pair.label)
+      end
+    end
+
+  elseif t == "repeated" then
+    add({}, "no values")
+    local inner_meta = meta.inner and REG[meta.inner]
+    local elem = inner_meta and raw_valid(inner_meta)
+    if elem ~= nil then
+      local excess = {}
+      for i = 1, opts.max + 1 do excess[i] = elem end
+      add(excess, "too many values")
+      local invalids = raw_invalids(inner_meta)
+      if opts.max >= 2 and invalids[1] then
+        add({ elem, invalids[1].value }, "invalid second value")
       end
     end
 

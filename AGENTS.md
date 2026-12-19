@@ -46,6 +46,7 @@ Returns a table `T` of factory functions. Each factory returns a `function(value
 | `T.email()` | wraps `T.string` with email constraints |
 | `T.nullable(inner)` | passes if value is nil/null, else delegates to `inner` |
 | `T.array(inner, opts)` | `max` (array length); validates each element with `inner` |
+| `T.repeated(inner, opts)` | query/form values; required `max`; validates every occurrence |
 | `T.object(schema, opts)` | rejects unknown keys; validates known keys; `opts.required` |
 
 ### core.lua — engine
@@ -53,6 +54,8 @@ Returns a table `T` of factory functions. Each factory returns a `function(value
 `core.run(app)` checks the global method and finds the first matching route. It then checks the client IP, query parameters, headers, and body against the applicable policy. Body checks include content type, size, no-body enforcement, and configured JSON or form schemas. An unmatched route is denied with 404 in block mode.
 
 In `mode = "log"` the engine logs what would be denied but does not block. `mode = "block"` is the project default (including the engine's own fallback when `app.mode` is unset) — a new or heavily-revised app policy should be deliberately set to `mode = "log"` first and run against real traffic until false positives stop surfacing, then switched to `block` (or have the line removed, since `block` is now the default).
+
+`repeated_query` and `repeated_form` can be configured in app defaults or overridden on a route: `observe` logs repetitions, `reject` denies them, `validate` accepts repetitions only for explicitly declared `T.repeated` fields, and `off` retains legacy behavior. Alias groups detect equivalent names but do not add them to a schema. See the README for parser limits, multipart constraints, and rollout details. Vaultwarden currently observes repeated queries and login-form aliases; existing form validation still applies.
 
 ### apps/<name>.lua — app policy
 
@@ -104,6 +107,8 @@ Route fields all support **singular or plural aliases** (`method`/`methods`, `pa
 ## Testing and generated policies
 
 `bash tools.sh offline-test [app]` runs the mock-based suite, and `bash tools.sh online-test-full [app]` runs against the Docker stack. See `README.md` and `bash tools.sh` for setup and command details.
+
+`bash test/repeated_http.sh` runs the repeated-parameter integration checks against a temporary local OpenResty process; it does not require the Docker stack.
 
 MediaWiki and Gitea use generated route modules. Their extraction and generation tools live under `notes/apps/`; use the appropriate regeneration commands in `tools.sh` when changing generated output.
 

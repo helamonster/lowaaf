@@ -17,6 +17,7 @@
 
 local cjson = require "cjson.safe"
 local bit   = require "bit"
+local T     = require "waf.types"
 
 local core = {}
 
@@ -42,11 +43,42 @@ local function any_re(value, patterns)
   return false
 end
 
--- try each schema in turn; pass if any matches
-local function validate_any_schema(schemas, obj, path)
+local function unwrap_meta(meta)
+  while meta and (meta.type == "nullable" or meta.type == "with_check") do
+    if meta.type == "nullable" then meta = T._registry[meta.inner]
+    else meta = meta.base_meta end
+  end
+  return meta
+end
+
+-- In validate mode, a duplicate must be explicitly declared T.repeated.
+-- T.any(), T.array(), and unregistered custom validators cannot implicitly
+-- opt a field into accepting repetitions. Check each alternative schema
+-- separately, so one schema's declaration cannot authorize another's match.
+local function check_repeat_declarations(schema, obj, path)
+  if type(obj) ~= "table" then return true end
+  local schema_meta = unwrap_meta(T._registry[schema])
+  for key, value in pairs(obj) do
+    if type(value) == "table" and #value > 1 then
+      local field
+      if schema_meta and schema_meta.type == "object" then field = schema_meta.schema[key]
+      elseif schema_meta and schema_meta.type == "dict" then field = schema_meta.inner end
+      local field_meta = field and unwrap_meta(T._registry[field])
+      if not field_meta or field_meta.type ~= "repeated" then
+        return false, path .. "." .. tostring(key) .. " does not allow repeated values"
+      end
+    end
+  end
+  return true
+end
+
+-- Try each schema in turn; pass if any matches.
+local function validate_any_schema(schemas, obj, path, require_repeat_declarations)
   local last_err = "no schema matched"
   for _, schema in ipairs(list(schemas)) do
-    local ok, err = schema(obj, path)
+    local ok, err = true, nil
+    if require_repeat_declarations then ok, err = check_repeat_declarations(schema, obj, path) end
+    if ok then ok, err = schema(obj, path) end
     if ok then return true end
     last_err = err
   end
@@ -306,6 +338,52 @@ local function check_ip(app, route)
   return false
 end
 
+-- Optional duplicate handling: observe logs without changing the legacy
+-- behavior; reject denies any repetition; validate passes all occurrences to
+-- the schema (a scalar validator rejects them, T.repeated validates each).
+-- Alias groups are lists of equivalent decoded names. If a group contains
+-- different names in the same request, validate mode rejects the ambiguity.
+local function repeated_mode(app, route, kind)
+  local key = "repeated_" .. kind
+  local mode = route[key]
+  if mode == nil then mode = app.defaults and app.defaults[key] end
+  if mode == "off" then return nil end
+  if mode and mode ~= "observe" and mode ~= "reject" and mode ~= "validate" then
+    error("invalid " .. key .. " setting: " .. tostring(mode))
+  end
+  return mode
+end
+
+local function check_repeated(app, route, args, kind, mode)
+  -- Real OpenResty returns a table; the offline mock may supply malformed
+  -- input directly so the schema can exercise its type check.
+  if type(args) ~= "table" then return true end
+  local groups = route[kind .. "_repeat_aliases"] or
+                 (app.defaults and app.defaults[kind .. "_repeat_aliases"]) or {}
+  local aliases = {}
+  for i, group in ipairs(groups) do
+    for _, name in ipairs(group) do aliases[name:lower()] = i end
+  end
+  local seen, failed = {}, false
+  for name, value in pairs(args) do
+    local group = aliases[name:lower()]
+    local previous = group and seen[group]
+    local duplicate = type(value) == "table" and #value > 1
+    local collision = previous ~= nil and previous ~= name
+    if group then seen[group] = name end
+    if duplicate or collision then
+      local msg = "route '" .. (route.name or "?") .. "': repeated " .. kind .. " parameter '" .. name .. "'"
+      if mode == "observe" then
+        ngx.log(ngx.WARN, "[waf:", app.name or "?", "] ", msg, " (observe)")
+      elseif mode == "reject" or collision then
+        deny(app, 400, msg)
+        failed = true
+      end
+    end
+  end
+  return not failed
+end
+
 -- Validate URI query parameters.
 -- route.no_query = true  → deny any query parameters
 -- route.query / route.query_schemas → validate args against T.object() schema(s)
@@ -315,10 +393,20 @@ local function check_query(app, route)
   local query_schemas = route.query_schemas or route.query
   local no_q          = route.no_query
   local verbose       = app.verbose or 0
+  local repeat_mode   = repeated_mode(app, route, "query")
 
-  if not no_q and not query_schemas then return true end
+  if not no_q and not query_schemas and not repeat_mode then return true end
 
-  local args = ngx.req.get_uri_args(100)
+  local args, parse_err = ngx.req.get_uri_args(100)
+  if parse_err and repeat_mode then
+    if repeat_mode == "observe" then
+      ngx.log(ngx.WARN, "[waf:", app.name or "?", "] route '", route.name or "?", "': query parsing truncated (observe)")
+    else
+      deny(app, 400, "route '" .. (route.name or "?") .. "': query parsing truncated")
+      return false
+    end
+  end
+  if repeat_mode and not check_repeated(app, route, args, "query", repeat_mode) then return false end
 
   if no_q then
     local had_violation = false
@@ -335,15 +423,26 @@ local function check_query(app, route)
     return true
   end
 
+  if not query_schemas then
+    if repeat_mode == "validate" then
+      deny(app, 400, "route '" .. (route.name or "?") .. "': repeated query validation requires a schema")
+      return false
+    end
+    return true
+  end
+
   local flat = {}
   for k, v in pairs(args) do
-    if type(v) == "table" then flat[k] = v[1]
+    if type(v) == "table" and repeat_mode == "validate" then
+      flat[k] = {}
+      for i, item in ipairs(v) do flat[k][i] = item == true and "" or item end
+    elseif type(v) == "table" then flat[k] = v[1]
     elseif v == true      then flat[k] = ""
     else                       flat[k] = v
     end
   end
 
-  local ok, err = validate_any_schema(query_schemas, flat, "?")
+  local ok, err = validate_any_schema(query_schemas, flat, "?", repeat_mode == "validate")
   if not ok then
     local prefix = "route '" .. (route.name or "?") .. "': "
     for line in err:gmatch("[^\n]+") do
@@ -354,8 +453,10 @@ local function check_query(app, route)
 
   if verbose >= 2 then
     for k, v in pairs(flat) do
-      ngx.log(ngx.INFO, "[waf:", (app.name or "?"), "] allowed query '",
-              tostring(k), "' = '", tostring(v), "'")
+      for _, value in ipairs(type(v) == "table" and v or { v }) do
+        ngx.log(ngx.INFO, "[waf:", (app.name or "?"), "] allowed query '",
+                tostring(k), "' = '", tostring(value), "'")
+      end
     end
   end
 
@@ -447,17 +548,23 @@ end
 -- File parts (a "filename" attribute on Content-Disposition) are recorded as
 -- their filename string rather than their raw bytes; validating uploaded
 -- file *content* is out of scope for this parser.
-local function parse_multipart(body, boundary)
+local function parse_multipart(body, boundary, max_parts, observe_only)
   local fields = {}
   if body == "" or not boundary or boundary == "" then return fields end
 
   local delim = "--" .. boundary
   local pos = 1
+  local count, exceeded = 0, false
   while true do
     local s = body:find(delim, pos, true)
     if not s then break end
     local part_start = s + #delim
     if body:sub(part_start, part_start + 1) == "--" then break end  -- final boundary
+    count = count + 1
+    if max_parts and count > max_parts then
+      if not observe_only then return fields, "truncated" end
+      exceeded = true
+    end
 
     local next_at = body:find(delim, part_start, true)
     local part_end = next_at or (#body + 1)
@@ -487,13 +594,102 @@ local function parse_multipart(body, boundary)
     pos = part_end
   end
 
-  return fields
+  return fields, exceeded and "truncated" or nil
+end
+
+-- Conservative parser for opt-in multipart repeat enforcement. Reject forms
+-- with ambiguous syntax instead of assuming they match the upstream parser.
+-- Legacy and observation modes retain the existing parser and behavior.
+local function parse_strict_multipart(body, content_type, max_parts)
+  local media_type = content_type:match("^%s*([^;]+)")
+  if not media_type or media_type:lower():gsub("%s+$", "") ~= "multipart/form-data" then
+    return nil, "invalid multipart content type"
+  end
+  local boundary
+  for param in content_type:gmatch(";([^;]+)") do
+    local key, value = param:match('^%s*([%w%-]+)%s*=%s*(.-)%s*$')
+    if not key then return nil, "invalid multipart content type" end
+    if key:lower() == "boundary" then
+      if boundary then return nil, "multiple multipart boundaries" end
+      if value:sub(1, 1) == '"' then
+        value = value:match('^"([^"\\]*)"$')
+      end
+      boundary = value
+      if not boundary or #boundary < 1 or #boundary > 70 or
+         not boundary:match("^[%w'()+_,%-%./:=? ]+$") or boundary:sub(-1) == " " then
+        return nil, "invalid multipart boundary"
+      end
+    end
+  end
+  if not boundary then return nil, "missing multipart boundary" end
+
+  local fields, delimiter, pos, count = {}, "--" .. boundary, 1, 0
+  while true do
+    if body:sub(pos, pos + #delimiter - 1) ~= delimiter then return nil, "invalid multipart boundary" end
+    pos = pos + #delimiter
+    if body:sub(pos, pos + 1) == "--" then
+      local tail = body:sub(pos + 2)
+      if tail ~= "" and tail ~= "\r\n" then return nil, "invalid multipart ending" end
+      return fields
+    end
+    if body:sub(pos, pos + 1) ~= "\r\n" then return nil, "invalid multipart boundary" end
+    pos = pos + 2
+    count = count + 1
+    if count > max_parts then return nil, "truncated" end
+    local header_end = body:find("\r\n\r\n", pos, true)
+    if not header_end or header_end - pos > 8192 then return nil, "invalid multipart headers" end
+    local headers, seen = body:sub(pos, header_end - 1), {}
+    local disposition
+    for line in (headers .. "\r\n"):gmatch("(.-)\r\n") do
+      local name, value = line:match("^([%w%-]+):%s*(.-)%s*$")
+      if not name then return nil, "invalid multipart header" end
+      name = name:lower()
+      if seen[name] or (name ~= "content-disposition" and name ~= "content-type") then
+        return nil, "ambiguous multipart header"
+      end
+      seen[name] = true
+      if name == "content-disposition" then disposition = value end
+    end
+    if not disposition then return nil, "missing multipart disposition" end
+    local kind = disposition:match("^%s*([^;]+)")
+    if not kind or kind:lower():gsub("%s+$", "") ~= "form-data" then
+      return nil, "invalid multipart disposition"
+    end
+    local params = {}
+    for param in disposition:gmatch(";([^;]+)") do
+      local name, value = param:match('^%s*([%w%-]+)%s*=%s*"([^"\\\r\n]*)"%s*$')
+      if not name then return nil, "invalid multipart disposition parameter" end
+      name = name:lower()
+      if params[name] or (name ~= "name" and name ~= "filename") then
+        return nil, "ambiguous multipart disposition parameter"
+      end
+      params[name] = value
+    end
+    if not params.name or params.name == "" then return nil, "missing multipart field name" end
+    local data_start = header_end + 4
+    local marker, search = "\r\n" .. delimiter, data_start
+    local data_end
+    while true do
+      local at = body:find(marker, search, true)
+      if not at then return nil, "missing multipart closing boundary" end
+      local suffix = body:sub(at + #marker, at + #marker + 1)
+      if suffix == "\r\n" or suffix == "--" then data_end = at; break end
+      search = at + #marker
+    end
+    local value = params.filename or body:sub(data_start, data_end - 1)
+    local previous = fields[params.name]
+    if previous == nil then fields[params.name] = value
+    elseif type(previous) == "table" then previous[#previous + 1] = value
+    else fields[params.name] = { previous, value } end
+    pos = data_end + 2
+  end
 end
 
 local function check_body(app, route)
   local max_body     = route.max_body or (app.defaults and app.defaults.max_body)
   local json_schemas = route.json_schemas or route.json
   local form_schemas = route.form_schemas or route.form
+  local repeat_mode  = repeated_mode(app, route, "form")
 
   if route.no_body then
     local len = tonumber(ngx.var.http_content_length or "0") or 0
@@ -532,13 +728,27 @@ local function check_body(app, route)
     return true
   end
 
+  if repeat_mode and not form_schemas then
+    local msg = "route '" .. (route.name or "?") .. "': repeated form handling requires a form schema"
+    if repeat_mode == "observe" then
+      ngx.log(ngx.WARN, "[waf:", app.name or "?", "] ", msg, " (observe)")
+      return true
+    end
+    deny(app, 400, msg)
+    return false
+  end
+
   if form_schemas then
     ngx.req.read_body()
     local content_type = ngx.req.get_headers()["content-type"] or ""
-    local args
+    local args, parse_err
     if content_type:find("multipart/form-data", 1, true) then
-      local boundary = content_type:match('boundary="?([^";]+)"?')
-      args = parse_multipart(read_full_body(), boundary)
+      if repeat_mode == "reject" or repeat_mode == "validate" then
+        args, parse_err = parse_strict_multipart(read_full_body(), content_type, 200)
+      else
+        local boundary = content_type:match('boundary="?([^";]+)"?')
+        args, parse_err = parse_multipart(read_full_body(), boundary, repeat_mode and 200 or nil, repeat_mode == "observe")
+      end
     else
       -- ngx.req.get_post_args() only works when the body stayed in nginx's
       -- in-memory buffer; a body larger than client_body_buffer_size (an
@@ -547,9 +757,26 @@ local function check_body(app, route)
       -- rather than falling back to it - silently turning every such
       -- request into a deny. Parsing the raw body text ourselves sidesteps
       -- that entirely: read_full_body() already has the temp-file fallback.
-      args = ngx.decode_args(read_full_body(), 200)
+      args, parse_err = ngx.decode_args(read_full_body(), 200)
     end
-    local ok, verr = validate_any_schema(form_schemas, args, "$")
+    if parse_err and repeat_mode then
+      if repeat_mode == "observe" then
+        ngx.log(ngx.WARN, "[waf:", app.name or "?", "] route '", route.name or "?", "': form parsing limit exceeded (observe)")
+      else
+        deny(app, 400, "route '" .. (route.name or "?") .. "': form parsing failed (" .. parse_err .. ")")
+        return false
+      end
+    end
+    if repeat_mode and not check_repeated(app, route, args, "form", repeat_mode) then return false end
+    if repeat_mode == "validate" and type(args) == "table" then
+      for key, value in pairs(args) do
+        if value == true then args[key] = ""
+        elseif type(value) == "table" then
+          for i, item in ipairs(value) do if item == true then value[i] = "" end end
+        end
+      end
+    end
+    local ok, verr = validate_any_schema(form_schemas, args, "$", repeat_mode == "validate")
     if not ok then
       local prefix = "route '" .. (route.name or "?") .. "': "
       for line in verr:gmatch("[^\n]+") do

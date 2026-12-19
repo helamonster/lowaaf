@@ -232,6 +232,37 @@ function T.array(inner, opts)
   return fn
 end
 
+-- Query/form field with one or more occurrences. Unlike T.array, this also
+-- accepts the scalar representation OpenResty uses for a single occurrence.
+function T.repeated(inner, opts)
+  opts = opts or {}
+  assert(type(inner) == "function", "T.repeated requires a value validator")
+  assert(type(opts.max) == "number" and opts.max >= 1 and opts.max % 1 == 0,
+         "T.repeated requires a positive integer max")
+  local fn = function(v, path)
+    local values = type(v) == "table" and v or { v }
+    local n = #values
+    if n < 1 then return fail(path .. " must have at least one value") end
+    if n > opts.max then return fail(path .. " has too many values (max " .. opts.max .. ")") end
+    for k in pairs(values) do
+      if type(k) ~= "number" or k % 1 ~= 0 or k < 1 or k > n then
+        return fail(path .. " must be a list of values")
+      end
+    end
+    local errors = ngx.ctx.waf_log_mode and {} or nil
+    for i = 1, n do
+      local ok, err = inner(values[i], path .. "[" .. i .. "]")
+      if not ok then
+        if errors then errors[#errors + 1] = err else return false, err end
+      end
+    end
+    if errors and #errors > 0 then return false, table.concat(errors, "\n") end
+    return true
+  end
+  T._registry[fn] = { type = "repeated", inner = inner, opts = opts }
+  return fn
+end
+
 -- Validates a table with arbitrary string keys, all mapped to the same value type.
 -- Use when keys are dynamic (e.g. IDs) and only the value shape is known.
 function T.dict(value_validator)

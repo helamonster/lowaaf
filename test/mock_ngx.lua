@@ -73,10 +73,8 @@ local mock_ngx = {
     __newindex = function() end,
   }),
 
-  -- Any WARN-level log means deny() was called.
-  log = function(level, ...)
-    if level == real_WARN then _denied = true end
-  end,
+  -- Warnings can be observational; only ngx.exit marks a block in the mock.
+  log = function() end,
 
   say   = function() end,
   -- timer.at used by core.ipset_deny_hook; no-op in tests (we don't call ipset)

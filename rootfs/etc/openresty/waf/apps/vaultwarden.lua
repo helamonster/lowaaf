@@ -680,6 +680,10 @@ return {
   on_deny = core.ipset_deny_hook("waf-blocklist"),
 
   defaults = {
+    -- Repeated-parameter modes: "observe" logs; "reject" denies duplicates;
+    -- "validate" permits repeats only for T.repeated fields; "off" keeps
+    -- legacy behavior. Denials block only when the app is in block mode.
+    repeated_query = "observe",
     max_body = 5 * 1024 * 1024,  -- 5 MB; covers attachment uploads
     allowed_methods = {
       GET = true, POST = true, PUT = true, DELETE = true, OPTIONS = true,
@@ -756,6 +760,21 @@ return {
       method       = "POST",
       path         = [[^/identity/connect/token$]],
       content_type = "application/x-www-form-urlencoded",
+      -- "observe" logs; "reject" denies; "validate" permits T.repeated fields;
+      -- "off" keeps legacy behavior. Block mode is required to deny requests.
+      repeated_form = "observe",
+      -- Rocket accepts these names case-insensitively as aliases for the same
+      -- logical fields. Observation reports alias collisions without values.
+      form_repeat_aliases = {
+        { "grant_type", "granttype" }, { "refresh_token", "refreshtoken" },
+        { "client_id", "clientid" }, { "client_secret", "clientsecret" },
+        { "username" }, { "password" }, { "scope" },
+        { "device_identifier", "deviceidentifier" }, { "device_name", "devicename" },
+        { "device_type", "devicetype" }, { "device_push_token", "devicepushtoken" },
+        { "two_factor_provider", "twofactorprovider" }, { "two_factor_token", "twofactortoken" },
+        { "two_factor_remember", "twofactorremember" }, { "authrequest" },
+        { "code" }, { "code_verifier" },
+      },
       form = T.object({
         -- "webauthn" is sent by newer official Bitwarden clients (bitwarden/
         -- clients' WebAuthnLoginTokenRequest) but ConnectData's own grant_type
@@ -1962,6 +1981,9 @@ return {
     { name = "admin page",  method = "GET",  path = [[^/admin/?$]], no_body = true },
     { name = "admin login", method = "POST", path = [[^/admin/?$]],
       content_type = "application/x-www-form-urlencoded",
+      -- "observe" logs; "reject" denies; "validate" permits T.repeated fields;
+      -- "off" keeps legacy behavior. Block mode is required to deny requests.
+      repeated_form = "observe",
       form = T.object({
         token    = T.string({ max = 1024 }),
         redirect = T.nullable(T.string({ max = 1024 })),
