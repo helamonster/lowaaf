@@ -6,7 +6,7 @@ services:
     environment:
       DOMAIN:              "https://localhost:8443"
       SIGNUPS_ALLOWED:     "true"
-      WEBSOCKET_ENABLED:   "true"   # needed for older clients
+      ENABLE_WEBSOCKET:    "true"   # Vaultwarden 1.37.5 notification hubs
       LOG_LEVEL:           "warn"
       # Enable experimental bank account, driver's license, and passport items.
       EXPERIMENTAL_CLIENT_FEATURE_FLAGS: "pm-32009-new-item-types"

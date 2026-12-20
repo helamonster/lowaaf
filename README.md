@@ -263,15 +263,26 @@ An earlier offline run covered **2,108 routes and 209,674 cases** across all fou
 
 `online-test-full` sends real HTTP requests through the WAF inside OpenResty and inspects the `X-WAF: block` response header to distinguish WAF denials from application responses:
 
-The local Vaultwarden 1.37.5 service enables the experimental `pm-32009-new-item-types` client flag for testing bank account, driver's license, and passport items. The WAF policy accepts their request schemas; validate the complete workflows with real clients.
+The local Vaultwarden 1.37.5 service enables WebSocket notifications and the experimental `pm-32009-new-item-types` client flag for testing bank account, driver's license, and passport items. The WAF policy accepts their request schemas; validate the complete workflows with real clients. The local proxy forwards both notification hubs to Vaultwarden's main HTTP port and passes the WebSocket upgrade headers.
 
 ```bash
-bash tools.sh docker-test-up          # start OpenResty + Vaultwarden + MediaWiki + Gitea
+bash tools.sh docker-test-up          # start the local application test stack
 bash tools.sh online-test-full vaultwarden  # Vaultwarden over HTTPS, port 8443
 bash tools.sh online-test-full mediawiki  # real MediaWiki backend, port 8889
 bash tools.sh online-test-full gitea      # real Gitea backend, port 8890
 bash tools.sh docker-test-down
 ```
+
+To check notification WebSocket upgrades through LOWAAF while the stack is running:
+
+```bash
+python3 test/vaultwarden_websocket.py
+VW_TEST_TOKEN_FILE=/path/to/test-access-token python3 test/vaultwarden_websocket.py
+```
+
+The first command checks the anonymous hub on the HTTPS and HTTP test listeners. The second also checks the authenticated hub using a Vaultwarden access token read from a local file; use a disposable test account and protect the file as a credential. The test accepts the local stack's self-signed certificate. It checks HTTP upgrades, not SignalR messages, notification delivery, or mobile push.
+
+For details of the Android 2026.12.0 compatibility review, including Vaultwarden 1.37.5 backend limitations and untested workflows, see the [audit notes](notes/apps/vaultwarden/android-2026.12.0-audit.md).
 
 The runner temporarily forces block mode in the container for the duration of the test (by touching `/tmp/waf-block-mode`) and restores it on exit. A small number of offline cases are skipped in online mode where HTTP semantics differ — for example, nginx strips null bytes from headers before the WAF sees them, and URL-encoding collapses type mismatches to strings.
 
@@ -298,7 +309,7 @@ bash tools.sh online-test-cli
 | `offline-test [app]` | Run WAF unit tests via `resty` (mock, no Docker) |
 | `online-test-full [app]` | Live HTTP replay of the full test suite against Docker |
 | `online-test-cli [--no-reset]` | `bw` CLI integration tests against Docker |
-| `docker-test-up` | Start the OpenResty + Vaultwarden + MediaWiki + Gitea Docker stack |
+| `docker-test-up` | Start the OpenResty, Vaultwarden, MediaWiki, Gitea, and Jellyfin Docker test services |
 | `docker-test-down` | Stop the Docker stack |
 | `docker-test-reload` | Reload OpenResty in-container (picks up WAF code changes without restart) |
 | `docker-test-logs [service]` | Tail logs from a stack service (default: WAF deny/warn/error lines) |

@@ -110,6 +110,8 @@ Route fields all support **singular or plural aliases** (`method`/`methods`, `pa
 
 `bash test/repeated_http.sh` runs the repeated-parameter integration checks against a temporary local OpenResty process; it does not require the Docker stack.
 
+`python3 test/vaultwarden_websocket.py` checks anonymous Vaultwarden notification WebSocket upgrades through the local stack. Set `VW_TEST_TOKEN_FILE` to a file containing a test access token to also check the authenticated hub. This checks upgrades only, not notification delivery.
+
 MediaWiki and Gitea use generated route modules. Their extraction and generation tools live under `notes/apps/`; use the appropriate regeneration commands in `tools.sh` when changing generated output.
 
 `core.ipset_deny_hook` provides an optional IP-ban hook for deployments that configure ipset.
