@@ -31,6 +31,14 @@ Focused regression tests cover the two fixes and invalid values. These are sourc
 
 These source and request-shape findings do not demonstrate that either workflow is enabled or reachable on a particular deployment. No WAF schema was widened: backend support and the end-to-end workflows need to be verified before forwarding these Android shapes can be considered a compatibility fix.
 
+### Android email-restricted Sends: follow-up
+
+Android's Send editor offers [“specific people”](https://github.com/bitwarden/android/blob/v2026.12.0-bwpm/app/src/main/kotlin/com/x8bit/bitwarden/ui/tools/feature/send/addedit/components/AddEditSendAuthTypeChooser.kt#L78); selecting email authentication [requires premium](https://github.com/bitwarden/android/blob/v2026.12.0-bwpm/app/src/main/kotlin/com/x8bit/bitwarden/ui/tools/feature/send/addedit/AddEditSendViewModel.kt#L714), and saving [requires at least one valid email](https://github.com/bitwarden/android/blob/v2026.12.0-bwpm/app/src/main/kotlin/com/x8bit/bitwarden/ui/tools/feature/send/addedit/AddEditSendViewModel.kt#L835). Whether it appears or is usable in a particular installation has not been tested on a device. The app's separate SendControls flag gates organization policy enforcement; the source does not show it gating the basic chooser.
+
+Android's request model represents `emails` as a string. Vaultwarden 1.37.5 rejects non-null `emails` on both [create](https://github.com/dani-garcia/vaultwarden/blob/1.37.5/src/api/core/sends.rs#L151) and [update](https://github.com/dani-garcia/vaultwarden/blob/1.37.5/src/api/core/sends.rs#L477). The earlier source-shaped authenticated create returned 403 through LOWAAF and 400 directly from Vaultwarden; no Android UI or recipient access flow was tested. Passing the string through LOWAAF would not implement email verification.
+
+Separately, the server's request model does not consume `authType`; it reports the Send's authentication type according to whether a password exists. LOWAAF currently accepts `authType` values including email (`0`). Android's editor requires recipient addresses for that option, but a request containing `authType: 0` without `emails` may pass the WAF and be treated by the server without email verification. This is a source-based concern, not an observed normal Android request or a tested end-to-end outcome; consider a dedicated compatibility and fail-closed review before changing the shared Send schema.
+
 ## Endpoint inventory
 
 “Backend source route” means a matching route declaration was found; it is not an assertion that every client payload or feature is supported. “No dedicated handler” means the Android operation has no corresponding dedicated Vaultwarden 1.37.5 handler. The table covers source declarations rather than proving runtime execution of every route.
