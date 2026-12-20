@@ -38,6 +38,12 @@ for _, provider in ipairs({"duo", "email", "yubikey", "webauthn/all"}) do
   check("DELETE", path, {userVerificationToken="token"}, false)
   check("DELETE", path, {userVerificationToken="token", unexpected=true}, true)
 end
+local challenge = "/api/two-factor/get-webauthn-challenge"
+check("POST", challenge, {userVerificationToken="token"}, false)
+check("POST", challenge, {masterPasswordHash="legacy"}, false)
+check("POST", challenge, {userVerificationToken=42}, true)
+check("POST", challenge, {userVerificationToken=string.rep("x", 4097)}, true)
+check("POST", challenge, {userVerificationToken="token", unexpected=true}, true)
 check("PUT", org .. "/restore/vnext", nil, false)
 check("PUT", org .. "/recover-account", {resetMasterPassword=false, resetTwoFactor=true}, false)
 check("PUT", org .. "/recover-account", {
@@ -61,8 +67,8 @@ local two_factor_cases = {
   {"PUT", "/api/two-factor/duo", {host="example.test", clientId="id", clientSecret="secret"}},
   {"POST", "/api/two-factor/send-email", {email="a@example.test"}},
   {"PUT", "/api/two-factor/email", {email="a@example.test", token="123456"}},
-  {"POST", "/api/two-factor/webauthn", {id=1, name="key", deviceResponse={id="id", rawId="id", type="public-key", response={attestationObject="data", clientDataJson="data"}}}},
-  {"PUT", "/api/two-factor/webauthn", {id=1, name="key", deviceResponse={id="id", rawId="id", type="public-key", response={attestationObject="data", clientDataJson="data"}}}},
+  {"POST", "/api/two-factor/webauthn", {id=1, name="key", deviceResponse={id="id", rawId="id", type="public-key", extensions={}, response={attestationObject="data", clientDataJson="data", transports={"usb"}}}}},
+  {"PUT", "/api/two-factor/webauthn", {id=1, name="key", deviceResponse={id="id", rawId="id", type="public-key", extensions={}, response={attestationObject="data", clientDataJson="data", transports={"usb"}}}}},
   {"DELETE", "/api/two-factor/webauthn", {id=1}},
 }
 for _, case in ipairs(two_factor_cases) do
@@ -72,6 +78,14 @@ for _, case in ipairs(two_factor_cases) do
   body.userVerificationToken = 42
   check(method, path, body, true)
 end
+local webauthn_request = {id=1, name="key", userVerificationToken="token", deviceResponse={
+  id="id", rawId="id", type="public-key", extensions={unknown=true},
+  response={attestationObject="data", clientDataJson="data", transports={"usb"}},
+}}
+check("PUT", "/api/two-factor/webauthn", webauthn_request, true)
+webauthn_request.deviceResponse.extensions = {}
+webauthn_request.deviceResponse.response.transports = {"bad transport"}
+check("PUT", "/api/two-factor/webauthn", webauthn_request, true)
 check("POST", "/identity/connect/token", nil, false, nil,
   {grant_type="send_access",client_id="web",scope="api.send.access",send_id="AAAAAAAAAAAAAAAAAAAAAA",password_hash_b64="hash"})
 check("POST", "/identity/connect/token", nil, false, nil,

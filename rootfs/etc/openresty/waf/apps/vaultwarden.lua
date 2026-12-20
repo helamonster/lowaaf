@@ -1473,10 +1473,18 @@ return {
       }, content_type = "application/json",
       json = T.object({ userVerificationToken = T.string({ max=4096 }) },
         { required = { userVerificationToken=true } }) },
-    -- All 2fa get-* endpoints require auth verification (PasswordOrOtpData)
+    -- Most 2fa get-* endpoints use PasswordOrOtpData for auth verification.
     { name = "2fa get-recover",  method = "POST", path = [[^/api/two-factor/get-recover$]],       content_type = "application/json", json = password_or_otp },
     { name = "2fa get-webauthn", method = "POST", path = [[^/api/two-factor/get-webauthn$]],      content_type = "application/json", json = password_or_otp },
-    { name = "2fa get-webauthn-challenge", method = "POST", path = [[^/api/two-factor/get-webauthn-challenge$]], content_type = "application/json", json = password_or_otp },
+    -- 1.37.5 uses a verification token; keep legacy verification fields for
+    -- compatibility with older servers. Vaultwarden enforces its own requirements.
+    { name = "2fa get-webauthn-challenge", method = "POST", path = [[^/api/two-factor/get-webauthn-challenge$]],
+      content_type = "application/json",
+      json = T.object({
+        userVerificationToken = T.string({ max=4096 }),
+        masterPasswordHash = T.nullable(med), MasterPasswordHash = T.nullable(med),
+        otp = T.nullable(T.string({ max=16 })),
+      }) },
     { name = "2fa get-duo",      method = "POST", path = [[^/api/two-factor/get-duo$]],           content_type = "application/json", json = password_or_otp },
     { name = "2fa get-totp",     method = "POST", path = [[^/api/two-factor/get-authenticator$]], content_type = "application/json", json = password_or_otp },
     { name = "2fa get-yubikey",  method = "POST", path = [[^/api/two-factor/get-yubikey$]],       content_type = "application/json", json = password_or_otp },
@@ -1629,11 +1637,16 @@ return {
           id     = T.string({ max=512 }),
           rawId  = T.string({ max=512 }),
           type   = T.string({ max=32 }),
+          -- The web vault sends getClientExtensionResults(); Vaultwarden's
+          -- registration challenge requests no extensions in 1.37.5.
+          extensions = T.object({}),
           response = T.object({
             attestationObject = T.string({ max=65536 }),
             AttestationObject = T.string({ max=65536 }),
             clientDataJson    = T.string({ max=65536 }),
             clientDataJSON    = T.string({ max=65536 }),
+            -- Current web vault includes getTransports(); 1.37.5 ignores it.
+            transports        = T.array(T.string({ max=32, match=[[^[a-z0-9-]+$]] }), { max=16 }),
           }),
         }),
         masterPasswordHash = T.nullable(med),
