@@ -282,7 +282,7 @@ VW_TEST_TOKEN_FILE=/path/to/test-access-token python3 test/vaultwarden_websocket
 
 The first command checks the anonymous hub on the HTTPS and HTTP test listeners. The second also checks the authenticated hub using a Vaultwarden access token read from a local file; use a disposable test account and protect the file as a credential. The test accepts the local stack's self-signed certificate. It checks HTTP upgrades, not SignalR messages, notification delivery, or mobile push.
 
-For details of the Android 2026.12.0 compatibility review, including Vaultwarden 1.37.5 backend limitations and untested workflows, see the [audit notes](notes/apps/vaultwarden/android-2026.12.0-audit.md).
+Vaultwarden 1.37.5 does not preserve the newer cipher `data` request field; the LOWAAF policy rejects it to avoid accepting a request that could discard that data. The [Android 2026.12.0 audit notes](notes/apps/vaultwarden/android-2026.12.0-audit.md) describe the tested behavior, other backend limitations, and workflows that remain untested.
 
 The runner temporarily forces block mode in the container for the duration of the test (by touching `/tmp/waf-block-mode`) and restores it on exit. A small number of offline cases are skipped in online mode where HTTP semantics differ — for example, nginx strips null bytes from headers before the WAF sees them, and URL-encoding collapses type mismatches to strings.
 

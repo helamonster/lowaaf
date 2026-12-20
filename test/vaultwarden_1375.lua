@@ -169,6 +169,12 @@ check("POST", "/api/auth-requests", auth_request, true)
 local cipher = {type=1, name="encrypted-name", login={}, encryptedByKeyId=string.rep("a", 32)}
 check("PUT", "/api/ciphers/" .. id, cipher, false)
 check("POST", "/api/ciphers", cipher, false)
+-- Vaultwarden 1.37.5 ignores the newer data field; do not silently accept it.
+cipher.data = "synthetic-opaque-data"
+check("POST", "/api/ciphers", cipher, true)
+check("PUT", "/api/ciphers/" .. id, cipher, true)
+cipher.data = nil
+check("POST", "/api/ciphers", {type=1, data="synthetic-opaque-data"}, true)
 check("PUT", "/api/ciphers/" .. id .. "/share", {cipher=cipher, collectionIds={id}}, false)
 cipher.encryptedByKeyId = ngx.null
 check("PUT", "/api/ciphers/" .. id, cipher, false)
