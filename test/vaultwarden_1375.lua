@@ -188,6 +188,24 @@ check("PUT", "/api/ciphers/" .. id, login_flag, true)
 local file_send = {type=1, key="encrypted", name="encrypted", deletionDate="2026-12-21T00:00:00Z",
   disabled=false, file={fileName="encrypted", id=string.rep("a", 64), size=12}}
 check("PUT", "/api/sends/" .. id, file_send, false)
+file_send.authType = 0
+check("POST", "/api/sends/file/v2", file_send, true)
+check("PUT", "/api/sends/" .. id, file_send, true)
+file_send.authType = 1
+check("POST", "/api/sends/file/v2", file_send, true)
+check("PUT", "/api/sends/" .. id, file_send, false) -- password can be retained
+file_send.password = ""
+check("POST", "/api/sends/file/v2", file_send, false)
+file_send.authType, file_send.password = nil, nil
+local text_send = {type=0, key="encrypted", name="encrypted", deletionDate="2026-12-21T00:00:00Z",
+  disabled=false, text={text="encrypted"}, authType=0}
+check("POST", "/api/sends", text_send, true)
+text_send.authType = 1
+check("POST", "/api/sends", text_send, true)
+text_send.password = "derived"
+check("POST", "/api/sends", text_send, false)
+text_send.authType, text_send.password = 2, nil
+check("POST", "/api/sends", text_send, false)
 file_send.file.size = "12"
 check("PUT", "/api/sends/" .. id, file_send, false)
 file_send.file.id = id

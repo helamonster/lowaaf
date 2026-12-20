@@ -411,7 +411,8 @@ local send_body = T.object({
   id             = nu_uuid,
   -- bw CLI v2026+: email notification list and send auth type
   emails         = T.nullable(T.array(T.email(), { max=1000 })),
-  authType       = T.nullable(T.number({ integer=true, min=0, max=10 })),
+  -- Vaultwarden 1.37.5 ignores this field and does not support email auth (0).
+  authType       = T.nullable(T.number({ integer=true, min=1, max=10 })),
   text = T.nullable(T.object({
     text     = nu_enc,
     hidden   = nu_bool,
@@ -424,6 +425,15 @@ local send_body = T.object({
     sizeName = T.nullable(T.string({ max=32 })),
   })),
 }, { required = { type=true, key=true, name=true, deletionDate=true, disabled=true } })
+
+-- On create, password authentication requires a password value. An update can
+-- omit it to retain the existing password, which the WAF cannot inspect.
+local send_create_body = T.with_check(send_body, function(v, path)
+  if v.authType == 1 and type(v.password) ~= "string" then
+    return false, path .. ".password: required for password authentication when creating a Send"
+  end
+  return true
+end)
 
 -- ---------------------------------------------------------------------------
 -- Shared auth-verification body: one of the two fields must be provided.
@@ -1215,9 +1225,9 @@ return {
 
     { name = "send list",        method = "GET",    path = [[^/api/sends$]],                                              no_body = true },
     { name = "send create",      method = "POST",   path = [[^/api/sends$]],
-      content_type = "application/json", json = send_body },
+      content_type = "application/json", json = send_create_body },
     { name = "send create-file", method = "POST",   path = [[^/api/sends/file/v2$]],
-      content_type = "application/json", json = send_body },
+      content_type = "application/json", json = send_create_body },
     { name = "send get",         method = "GET",    path = "^/api/sends/" .. U .. "$",   no_body = true },
     { name = "send update",      method = "PUT",    path = "^/api/sends/" .. U .. "$",   content_type = "application/json", json = send_body },
     { name = "send delete",      method = "DELETE", path = "^/api/sends/" .. U .. "$",   no_body = true },
