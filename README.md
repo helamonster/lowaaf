@@ -238,9 +238,12 @@ The runner uses a mock of the OpenResty `ngx` API so tests run entirely in `rest
 ```bash
 bash tools.sh offline-test              # all apps
 bash tools.sh offline-test vaultwarden  # one app
+resty -I rootfs/etc/openresty test/vaultwarden_1375.lua  # focused Vaultwarden regressions
 bash test/repeated_http.sh              # real OpenResty repeated-parameter checks
 python3 test/test_gitea_password_generation.py  # generator password-bound checks
 ```
+
+The Vaultwarden offline run also includes focused regression checks for recent route, request-body, and client User-Agent compatibility fixes.
 
 For each route the suite:
 1. Sends a valid baseline request and verifies it is allowed
@@ -254,15 +257,17 @@ For each route the suite:
 9. Tests form/query-string schema invalids
 10. Tests malformed JSON and malformed form bodies
 
-A recent offline run covered **2,108 routes and 209,674 cases** across all four policies: 209,670 passed and four were skipped. Counts change as policies and generated tests evolve.
+An earlier offline run covered **2,108 routes and 209,674 cases** across all four policies: 209,670 passed and four were skipped. Counts change as policies and generated tests evolve.
 
 ### Online tests (live Docker stack)
 
 `online-test-full` sends real HTTP requests through the WAF inside OpenResty and inspects the `X-WAF: block` response header to distinguish WAF denials from application responses:
 
+The local Vaultwarden 1.37.5 service enables the experimental `pm-32009-new-item-types` client flag for testing bank account, driver's license, and passport items. The WAF policy accepts their request schemas; validate the complete workflows with real clients.
+
 ```bash
 bash tools.sh docker-test-up          # start OpenResty + Vaultwarden + MediaWiki + Gitea
-bash tools.sh online-test-full            # vaultwarden, port 8888 (the default app)
+bash tools.sh online-test-full vaultwarden  # Vaultwarden over HTTPS, port 8443
 bash tools.sh online-test-full mediawiki  # real MediaWiki backend, port 8889
 bash tools.sh online-test-full gitea      # real Gitea backend, port 8890
 bash tools.sh docker-test-down
@@ -318,7 +323,7 @@ The Docker stack exposes six ports:
 
 | Application | Status | Notes |
 |---|---|---|
-| [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `block` mode | 289 routes; compatibility with Vaultwarden 1.37.5 is being audited |
+| [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `block` mode | 297 routes; compatibility with Vaultwarden 1.37.5 is being audited |
 | [MediaWiki](https://www.mediawiki.org) | `block` mode | 204 routes; index.php / api.php / load.php, mostly generated from a live `action=paraminfo` introspection dump |
 | [Jellyfin](https://github.com/jellyfin/jellyfin) | `block` mode | 366 routes; library, playback, session, admin schemas |
 | [Gitea](https://gitea.com) | `log` mode | 1,249 routes covering the REST API, web UI, and git smart-HTTP/LFS; requires real-traffic validation |

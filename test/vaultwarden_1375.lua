@@ -1,0 +1,151 @@
+-- Vaultwarden 1.37.5 route and request-shape compatibility checks.
+-- Run: resty -I rootfs/etc/openresty test/vaultwarden_1375.lua
+local mock = require "test.mock_ngx"
+local core = require "waf.core"
+local json = require "cjson.safe"
+local app = require "waf.apps.vaultwarden"
+app.mode = "block"
+app.on_deny = nil
+
+local id = "12345678-1234-4234-8234-123456789abc"
+local org = "/api/organizations/" .. id .. "/users/" .. id
+local function check(method, uri, body, expected, headers, form)
+  headers = headers or {}
+  if body ~= nil then headers["content-type"] = "application/json" end
+  if form then headers["content-type"] = "application/x-www-form-urlencoded" end
+  mock.set_request({ method=method, uri=uri, headers=headers,
+    body=body ~= nil and assert(json.encode(body)) or (form and "form" or nil), form=form })
+  local ok, err = pcall(core.run, app)
+  if not ok and err ~= mock._EXIT then error(err) end
+  assert(mock.was_denied() == expected, method .. " " .. uri .. " unexpected WAF result")
+end
+
+check("GET", "/.well-known/apple-app-site-association", nil, false, { ["User-Agent"]="swcd/1.0" })
+check("GET", "/icons/www.bankofamerica.com/icon.png", nil, false, { ["User-Agent"]="okhttp/5.5.1" })
+check("GET", "/icons/example.com/icon.png", nil, false, { ["User-Agent"]="okhttp/6.0" })
+check("GET", "/icons/example.com/icon.png", nil, true, { ["User-Agent"]="okhttp/5.5.1 extra" })
+check("GET", "/api/accounts/keys", nil, true, { ["User-Agent"]="okhttp/5.5.1" })
+local dalvik = "Dalvik/2.1.0 (Linux; U; Android 16; Pixel 6 Pro Build/CP1A.260405.005)"
+check("GET", "/icons/example.com/icon.png", nil, false, { ["User-Agent"]=dalvik })
+check("GET", "/api/accounts/keys", nil, true, { ["User-Agent"]=dalvik })
+check("POST", "/identity/accounts/register/verification-email-clicked", {email="a@example.test", emailVerificationToken="token"}, false)
+check("POST", "/identity/accounts/register/verification-email-clicked", {email="a@example.test"}, true)
+check("GET", "/api/accounts/keys", nil, false)
+check("POST", "/api/accounts/key-management/user-key-id", {userKeyId=string.rep("a", 32)}, false)
+check("POST", "/api/accounts/key-management/user-key-id", {userKeyId=string.rep("a", 31)}, true)
+for _, provider in ipairs({"duo", "email", "yubikey", "webauthn/all"}) do
+  local path = "/api/two-factor/" .. provider
+  check("DELETE", path, {userVerificationToken="token"}, false)
+  check("DELETE", path, {userVerificationToken="token", unexpected=true}, true)
+end
+check("PUT", org .. "/restore/vnext", nil, false)
+check("PUT", org .. "/recover-account", {resetMasterPassword=false, resetTwoFactor=true}, false)
+check("PUT", org .. "/recover-account", {
+  authenticationData={salt="s", kdf={kdf=0,kdfIterations=1000}, masterPasswordAuthenticationHash=""},
+  unlockData={salt="s", kdf={kdf=0,kdfIterations=1000}, masterKeyWrappedUserKey="key"},
+  resetMasterPassword=true,
+}, false)
+check("PUT", org .. "/recover-account", {
+  authenticationData={Salt="s", Kdf={kdf=0,kdfIterations=1000}, MasterPasswordAuthenticationHash="hash"},
+  unlockData={salt="s", kdf={kdf=0,kdfIterations=1000}, masterKeyWrappedUserKey="key"},
+  resetMasterPassword=true,
+}, false)
+check("PUT", org .. "/recover-account", {unexpected=true}, true)
+local two_factor_cases = {
+  {"POST", "/api/two-factor/authenticator", {key="key", token=123456}},
+  {"PUT", "/api/two-factor/authenticator", {key="key", token="123456"}},
+  {"DELETE", "/api/two-factor/authenticator", {key="key"}},
+  {"POST", "/api/two-factor/yubikey", {key1="key", nfc=true}},
+  {"PUT", "/api/two-factor/yubikey", {key1="key", nfc=true}},
+  {"POST", "/api/two-factor/duo", {host="example.test", clientId="id", clientSecret="secret"}},
+  {"PUT", "/api/two-factor/duo", {host="example.test", clientId="id", clientSecret="secret"}},
+  {"POST", "/api/two-factor/send-email", {email="a@example.test"}},
+  {"PUT", "/api/two-factor/email", {email="a@example.test", token="123456"}},
+  {"POST", "/api/two-factor/webauthn", {id=1, name="key", deviceResponse={id="id", rawId="id", type="public-key", response={attestationObject="data", clientDataJson="data"}}}},
+  {"PUT", "/api/two-factor/webauthn", {id=1, name="key", deviceResponse={id="id", rawId="id", type="public-key", response={attestationObject="data", clientDataJson="data"}}}},
+  {"DELETE", "/api/two-factor/webauthn", {id=1}},
+}
+for _, case in ipairs(two_factor_cases) do
+  local method, path, body = case[1], case[2], case[3]
+  body.userVerificationToken = "token"
+  check(method, path, body, false)
+  body.userVerificationToken = 42
+  check(method, path, body, true)
+end
+check("POST", "/identity/connect/token", nil, false, nil,
+  {grant_type="send_access",client_id="web",scope="api.send.access",send_id="AAAAAAAAAAAAAAAAAAAAAA",password_hash_b64="hash"})
+check("POST", "/identity/connect/token", nil, false, nil,
+  {grant_type="send_access",client_id="send",scope="api.send.access",send_id="AAAAAAAAAAAAAAAAAAAAAA"})
+check("POST", "/identity/connect/token", nil, true, nil,
+  {grant_type="send_access",client_id="web",scope="api.send.access",send_id="invalid!"})
+check("POST", "/identity/connect/token", nil, false, nil,
+  {grant_type="password",client_id="mobile",username="a@example.test",password="",scope="api offline_access",deeplinkScheme="bitwarden"})
+for _, remember in ipairs({"0", "0 ", "1"}) do
+  check("POST", "/identity/connect/token", nil, false, nil,
+    {grant_type="password",client_id="mobile",twoFactorRemember=remember})
+end
+for _, remember in ipairs({"1 ", "0  ", "2", "false"}) do
+  check("POST", "/identity/connect/token", nil, true, nil,
+    {grant_type="password",client_id="mobile",twoFactorRemember=remember})
+end
+check("POST", "/identity/connect/token", nil, true, nil,
+  {grant_type="password",client_id="mobile",deeplinkScheme="not a scheme"})
+local auth_request = {accessCode="code", deviceIdentifier=id, email="a@example.test",
+  publicKey="key", type=0, fingerprintPhrase="one-two-three"}
+check("POST", "/api/auth-requests", auth_request, false)
+auth_request.type = 3
+check("POST", "/api/auth-requests", auth_request, true)
+auth_request.type = 0
+auth_request.fingerprintPhrase = string.rep("a", 513)
+check("POST", "/api/auth-requests", auth_request, true)
+local cipher = {type=1, name="encrypted-name", login={}, encryptedByKeyId=string.rep("a", 32)}
+check("PUT", "/api/ciphers/" .. id, cipher, false)
+check("POST", "/api/ciphers", cipher, false)
+check("PUT", "/api/ciphers/" .. id .. "/share", {cipher=cipher, collectionIds={id}}, false)
+cipher.encryptedByKeyId = ngx.null
+check("PUT", "/api/ciphers/" .. id, cipher, false)
+cipher.encryptedByKeyId = string.rep("a", 257)
+check("PUT", "/api/ciphers/" .. id, cipher, true)
+cipher.encryptedByKeyId = 42
+check("PUT", "/api/ciphers/" .. id, cipher, true)
+
+-- New Vaultwarden item types: values are encrypted strings, including dates.
+local item_types = {
+  {6, "bankAccount", {bankName="encrypted", nameOnAccount="encrypted", accountType="encrypted",
+    accountNumber="encrypted", routingNumber="encrypted", branchNumber="encrypted", pin="encrypted",
+    swiftCode="encrypted", iban="encrypted", bankContactPhone="encrypted"}},
+  {7, "driversLicense", {firstName="encrypted", middleName="encrypted", lastName="encrypted",
+    licenseNumber="encrypted", dateOfBirth="encrypted", issuingCountry="encrypted", issuingState="encrypted",
+    issuingAuthority="encrypted", issueDate="encrypted", expirationDate="encrypted", licenseClass="encrypted"}},
+  {8, "passport", {surname="encrypted", givenName="encrypted", dateOfBirth="encrypted", birthPlace="encrypted",
+    sex="encrypted", nationality="encrypted", passportNumber="encrypted", passportType="encrypted",
+    issuingCountry="encrypted", issuingAuthority="encrypted", issueDate="encrypted", expirationDate="encrypted",
+    nationalIdentificationNumber="encrypted"}},
+}
+for _, item in ipairs(item_types) do
+  local value = {type=item[1], name="encrypted", encryptedByKeyId=string.rep("a", 32)}
+  value[item[2]] = item[3]
+  check("POST", "/api/ciphers", value, false)
+  check("PUT", "/api/ciphers/" .. id, value, false)
+  check("PUT", "/api/ciphers/" .. id .. "/share", {cipher=value, collectionIds={id}}, false)
+  value[item[2]] = nil
+  check("PUT", "/api/ciphers/" .. id, value, true)
+  value[item[2]] = {unexpected="encrypted"}
+  check("PUT", "/api/ciphers/" .. id, value, true)
+end
+
+local function b64(value)
+  return (ngx.encode_base64(assert(json.encode(value))):gsub("=", ""):gsub("+", "-"):gsub("/", "_"))
+end
+local vars = ngx.var
+ngx.var = setmetatable({http_host="example.test"}, {__index=vars})
+local token = b64({alg="RS256",typ="JWT"}) .. "." ..
+  b64({nbf=os.time()-1,exp=os.time()+3600,iss="https://example.test|send",sub=id}) .. ".c2ln"
+local wrong_issuer = b64({alg="RS256",typ="JWT"}) .. "." ..
+  b64({nbf=os.time()-1,exp=os.time()+3600,iss="https://example.test|login",sub=id}) .. ".c2ln"
+for _, path in ipairs({"/api/sends/access", "/api/sends/access/file/abc123"}) do
+  check("POST", path, nil, false, {authorization="Bearer " .. token})
+  check("POST", path, nil, true, {authorization="Bearer " .. wrong_issuer})
+  check("POST", path, {unexpected=true}, true, {authorization="Bearer " .. token})
+end
+print("Vaultwarden 1.37.5 route checks passed")

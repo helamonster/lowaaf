@@ -8,6 +8,8 @@ services:
       SIGNUPS_ALLOWED:     "true"
       WEBSOCKET_ENABLED:   "true"   # needed for older clients
       LOG_LEVEL:           "warn"
+      # Enable experimental bank account, driver's license, and passport items.
+      EXPERIMENTAL_CLIENT_FEATURE_FLAGS: "pm-32009-new-item-types"
     volumes:
       - vaultwarden-data:/data
     networks:

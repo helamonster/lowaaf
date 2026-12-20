@@ -67,17 +67,19 @@ local function ua_any_known()
   })
 end
 
--- Android's image loader may use a Dalvik UA when fetching vault icons.
--- Keep this exception on the icon route; the UA does not identify an app.
+-- Android image loaders may use Dalvik or OkHttp UAs when fetching vault icons.
+-- Keep these exceptions on the icon route; neither UA identifies an app.
 local function ua_icon()
   local known = ua_any_known()
   local dalvik = T.string({ max = 512, match = [[(?i)^Dalvik/[0-9]+(?:\.[0-9]+)* \(Linux; U; Android [^\x00-\x1f\x7f()]+\)$]] })
+  local okhttp = T.string({ max = 512, match = [[(?i)^okhttp/[0-9]+(?:\.[0-9]+)*$]] })
   return T.with_check(T.string({ max = 512 }), function(v, path)
-    if known(v, path) or dalvik(v, path) then return true end
+    if known(v, path) or dalvik(v, path) or okhttp(v, path) then return true end
     return false, path .. ": unrecognized Bitwarden client user-agent"
   end, {
     { value = "BadBot/1.0", label = "unrecognized UA" },
     { value = "Dalvik/2.1.0 (Linux; U; Windows 11)", label = "non-Android Dalvik UA" },
+    { value = "okhttp/5.5.1 extra", label = "invalid OkHttp UA" },
   })
 end
 
@@ -146,18 +148,22 @@ local fido2_credential = T.object({
 })
 
 -- Enforces that each cipher type includes its mandatory sub-object.
--- Bitwarden: 1=Login, 2=SecureNote, 3=Card, 4=Identity, 5=SshKey
+-- Types 6–8 are experimental client item types in Vaultwarden 1.37.5.
 local cipher_type_hints = {
   { value = { type=1, name="a" }, label = "type=1 without login sub-object"      },
   { value = { type=2, name="a" }, label = "type=2 without secureNote sub-object" },
   { value = { type=3, name="a" }, label = "type=3 without card sub-object"       },
   { value = { type=4, name="a" }, label = "type=4 without identity sub-object"   },
   { value = { type=5, name="a" }, label = "type=5 without sshKey sub-object"     },
+  { value = { type=6, name="a" }, label = "type=6 without bankAccount sub-object" },
+  { value = { type=7, name="a" }, label = "type=7 without driversLicense sub-object" },
+  { value = { type=8, name="a" }, label = "type=8 without passport sub-object" },
 }
 
 local function cipher_type_check(v, path)
   if type(v) ~= "table" then return true end
-  local required = { [1]="login", [2]="secureNote", [3]="card", [4]="identity", [5]="sshKey" }
+  local required = { [1]="login", [2]="secureNote", [3]="card", [4]="identity", [5]="sshKey",
+    [6]="bankAccount", [7]="driversLicense", [8]="passport" }
   local sub = required[v.type]
   if sub and (v[sub] == nil or v[sub] == ngx.null) then
     return false, path .. ": cipher type=" .. tostring(v.type)
@@ -174,8 +180,7 @@ local function present(v, key)
 end
 
 local cipher_body = T.with_check(T.object({
-  -- type 5 = SshKey (added in Bitwarden SDK ~2024)
-  type            = T.number({ integer = true, min = 1, max = 5 }),
+  type            = T.number({ integer = true, min = 1, max = 8 }),
   -- id is present in share/import contexts (the cipher's existing UUID)
   id              = nu_uuid,
   name            = enc,
@@ -187,6 +192,8 @@ local cipher_body = T.with_check(T.object({
   collectionIds   = T.nullable(T.array(T.uuid(), { max = 200 })),
   key                   = nu_enc,
   encryptedFor          = nu_enc,
+  -- Optional KeyId in Vaultwarden's CipherData; shared across cipher operations.
+  encryptedByKeyId      = T.nullable(T.string({ max=256 })),
   lastKnownRevisionDate = T.nullable(T.iso8601()),
   -- deprecated: id → encrypted filename; superseded by attachments2
   attachments  = T.nullable(T.dict(enc)),
@@ -253,6 +260,23 @@ local cipher_body = T.with_check(T.object({
     keyFingerprint = nu_enc,
     response       = nu_enc,
   })),
+  bankAccount = T.nullable(T.object({
+    bankName = nu_enc, nameOnAccount = nu_enc, accountType = nu_enc,
+    accountNumber = nu_enc, routingNumber = nu_enc, branchNumber = nu_enc,
+    pin = nu_enc, swiftCode = nu_enc, iban = nu_enc, bankContactPhone = nu_enc,
+  })),
+  driversLicense = T.nullable(T.object({
+    firstName = nu_enc, middleName = nu_enc, lastName = nu_enc,
+    licenseNumber = nu_enc, dateOfBirth = nu_enc, issuingCountry = nu_enc,
+    issuingState = nu_enc, issuingAuthority = nu_enc, issueDate = nu_enc,
+    expirationDate = nu_enc, licenseClass = nu_enc,
+  })),
+  passport = T.nullable(T.object({
+    surname = nu_enc, givenName = nu_enc, dateOfBirth = nu_enc, birthPlace = nu_enc,
+    sex = nu_enc, nationality = nu_enc, passportNumber = nu_enc, passportType = nu_enc,
+    issuingCountry = nu_enc, issuingAuthority = nu_enc, issueDate = nu_enc,
+    expirationDate = nu_enc, nationalIdentificationNumber = nu_enc,
+  })),
   archivedDate = T.nullable(T.iso8601()),
 }, { required = { type=true, name=true } }), cipher_type_check, cipher_type_hints, {
   -- Coordinated multi-field variants: type + its mandatory sub-object.
@@ -262,6 +286,9 @@ local cipher_body = T.with_check(T.object({
   { value = { type=3, name="a", card={} },       label = "type=3 (Card)"       },
   { value = { type=4, name="a", identity={} },   label = "type=4 (Identity)"   },
   { value = { type=5, name="a", sshKey={} },     label = "type=5 (SshKey)"     },
+  { value = { type=6, name="a", bankAccount={} }, label = "type=6 (BankAccount)" },
+  { value = { type=7, name="a", driversLicense={} }, label = "type=7 (DriversLicense)" },
+  { value = { type=8, name="a", passport={} }, label = "type=8 (Passport)" },
 })
 
 -- Share-cipher body: shared by "cipher share", "cipher admin create", and
@@ -665,6 +692,15 @@ local vw_org_api_key_header = T.bearer_jwt({
   alg = T.string({ enum={ ["RS256"]=true } }),
 })
 
+-- Vaultwarden 1.37.5 Send access uses a different bearer token from login.
+-- The backend verifies its signature; the WAF checks the expected shape.
+local vw_send_access_header = T.bearer_jwt({
+  nbf = T.number({ integer=true }),
+  exp = T.number({ integer=true }),
+  iss = vw_iss("send"),
+  sub = T.uuid(),
+}, vw_jwt_header)
+
 -- ---------------------------------------------------------------------------
 return {
   name    = "vaultwarden",
@@ -753,6 +789,10 @@ return {
   -- Schema fields are validated when present; add to opts.required = {...} to enforce them.
   routes = {
 
+    { name = "apple app site association", method = "GET",
+      path = [[^/\.well-known/apple-app-site-association$]],
+      headers = { ["User-Agent"] = T.string({ max=512, not_match = "[\\x00-\\x1f\\x7f]" }) }, no_body = true },
+
     -- AUTHENTICATION --------------------------------------------------------
 
     {
@@ -773,13 +813,13 @@ return {
         { "device_type", "devicetype" }, { "device_push_token", "devicepushtoken" },
         { "two_factor_provider", "twofactorprovider" }, { "two_factor_token", "twofactortoken" },
         { "two_factor_remember", "twofactorremember" }, { "authrequest" },
-        { "code" }, { "code_verifier" },
+        { "code" }, { "code_verifier" }, { "send_id" }, { "password_hash_b64" },
       },
       form = T.object({
         -- "webauthn" is sent by newer official Bitwarden clients (bitwarden/
         -- clients' WebAuthnLoginTokenRequest) but ConnectData's own grant_type
         -- match in identity.rs only recognizes refresh_token/password/
-        -- client_credentials/authorization_code - any other value (including
+        -- client_credentials/authorization_code/send_access - other values (including
         -- "webauthn") falls through to that match's `t => err!("Invalid
         -- type", t)` arm. Vaultwarden doesn't support primary webauthn login
         -- (only as a 2FA step within the password grant - see "webauthn
@@ -787,13 +827,11 @@ return {
         -- app-side - accepted here anyway so that failure is a real app
         -- error a client can see, not an indistinguishable WAF block (same
         -- posture as this project's other intentionally-dead routes).
-        grant_type        = T.string({ enum = { password = true, refresh_token = true, client_credentials = true, authorization_code = true, webauthn = true } }),
+        grant_type        = T.string({ enum = { password = true, refresh_token = true, client_credentials = true, authorization_code = true, webauthn = true, send_access = true } }),
         username          = T.nullable(T.email()),
         password          = T.nullable(med),
-        -- "api", "api offline_access" (password grant), or "api.organization"
-        -- (client_credentials grant against an organization API key - see
-        -- UserApiTokenRequest.toIdentityToken() in the vendored client source).
-        scope             = T.nullable(T.string({ max=32, match=[[^api(?:\.organization| offline_access)?$]] })),
+        -- Login, organization API-key, and Send access scopes.
+        scope             = T.nullable(T.string({ max=32, match=[[^api(?:\.organization|\.send\.access| offline_access)?$]] })),
         client_id         = T.nullable(T.string({ max=16, enum={
           ["browser"]   = true,
           ["web"]       = true,
@@ -801,6 +839,7 @@ return {
           ["mobile"]    = true,
           ["cli"]       = true,
           ["connector"] = true,
+          ["send"]      = true, -- Send access token requests from the web vault
         }})),
         client_secret     = nu_sml,
         refresh_token     = T.nullable(T.jwt()),
@@ -812,8 +851,11 @@ return {
         devicePushToken   = nu_sml,
         twoFactorToken    = T.nullable(T.string({ max=4096 })),  -- remember-me JWT, TOTP, WebAuthn, etc.
         twoFactorProvider = T.nullable(T.string({ max=2, match=[[^(?:[0-9]|10)$]] })),
-        twoFactorRemember = T.nullable(T.string({ max=1, match=[[^[01]$]] })),
+        -- Android 2026.12.0 sends "0 " when remember-device is disabled.
+        twoFactorRemember = T.nullable(T.string({ max=2, match=[[^(?:0 ?|1)$]] })),
         authRequest       = T.nullable(T.uuid()),
+        send_id           = T.nullable(T.string({ max=128, match=[[^[A-Za-z0-9_-]*$]] })),
+        password_hash_b64 = T.nullable(T.string({ max=256 })),
         -- SSO / OIDC fields (grant_type="authorization_code")
         code              = T.nullable(T.string({ max=1024 })),
         code_verifier     = T.nullable(T.string({ max=256 })),
@@ -823,6 +865,8 @@ return {
         -- about unrecognized form fields, so the real server just ignores
         -- it; the WAF must accept it too or it'd block every real SSO login.
         redirect_uri      = T.nullable(T.string({ max=2048, not_match = "[\\x00-\\x1f]" })),
+        -- Android 2026.12.0 includes its app-link scheme in token requests.
+        deeplinkScheme    = T.nullable(T.string({ max=256, match=[[^[A-Za-z][A-Za-z0-9+.-]*$]] })),
         -- PasswordTokenRequest's new-device-verification email OTP (a newer
         -- official-client feature; same "unrecognized-but-tolerated form
         -- field" reasoning as redirect_uri above).
@@ -912,6 +956,13 @@ return {
         email = T.email(),
         name  = nu_sml,
       }, { required = { email=true } }) },
+    { name = "register verification-email-clicked", method = "POST",
+      path = [[^/identity/accounts/register/verification-email-clicked$]],
+      content_type = "application/json",
+      json = T.object({
+        email = T.email(),
+        emailVerificationToken = T.string({ max=4096 }),
+      }, { required = { email=true, emailVerificationToken=true } }) },
     { name = "register finish", method = "POST",
       path         = [[^/identity/accounts/register/finish$]],
       content_type = "application/json",
@@ -1127,6 +1178,11 @@ return {
     { name = "send file upload", method = "POST",   path = "^/api/sends/" .. U .. "/file/" .. FILEID .. "$",
       content_type = "multipart/form-data" },
     -- Send access IDs are base64url-encoded UUID bytes (22 chars), not standard UUIDs.
+    -- Newer clients first obtain a Send-specific bearer token from identity.
+    { name = "send access token", method = "POST", path = [[^/api/sends/access$]],
+      headers = { authorization = vw_send_access_header }, no_body = true },
+    { name = "send access token file", method = "POST", path = "^/api/sends/access/file/" .. FILEID .. "$",
+      headers = { authorization = vw_send_access_header }, no_body = true },
     { name = "send access",          method = "POST",   path = [[^/api/sends/access/[^/]{1,32}$]],
       content_type = "application/json", json = T.object({ password = T.nullable(sml) }) },
     -- Legacy v1 file send: single multipart POST (no pre-signed URL step)
@@ -1196,6 +1252,7 @@ return {
     { name = "keys update", method = "POST", path = [[^/api/accounts/keys$]],
       content_type = "application/json",
       json = asym_keys_body },
+    { name = "keys get", method = "GET", path = [[^/api/accounts/keys$]], no_body = true },
     -- KeyIdData: the user key ID is 32 lowercase hexadecimal characters.
     { name = "user key id", method = "POST", path = [[^/api/accounts/key-management/user-key-id$]],
       content_type = "application/json",
@@ -1409,6 +1466,13 @@ return {
     -- TWO FACTOR ------------------------------------------------------------
 
     { name = "2fa list",         method = "GET",  path = [[^/api/two-factor$]], no_body = true },
+    -- Vaultwarden 1.37.5 uses this token to authorize provider removal.
+    { name = "2fa provider delete", method = "DELETE", paths = {
+        [[^/api/two-factor/duo$]], [[^/api/two-factor/email$]],
+        [[^/api/two-factor/yubikey$]], [[^/api/two-factor/webauthn/all$]],
+      }, content_type = "application/json",
+      json = T.object({ userVerificationToken = T.string({ max=4096 }) },
+        { required = { userVerificationToken=true } }) },
     -- All 2fa get-* endpoints require auth verification (PasswordOrOtpData)
     { name = "2fa get-recover",  method = "POST", path = [[^/api/two-factor/get-recover$]],       content_type = "application/json", json = password_or_otp },
     { name = "2fa get-webauthn", method = "POST", path = [[^/api/two-factor/get-webauthn$]],      content_type = "application/json", json = password_or_otp },
@@ -1445,6 +1509,7 @@ return {
         -- Rust: NumberOrString (EnableAuthenticatorData.token) -- the 6-digit
         -- TOTP code from the authenticator app.
         token              = T.number_or_string({ integer=true, min=0, max=999999 }),
+        userVerificationToken = T.nullable(T.string({ max=4096 })),
         masterPasswordHash = T.nullable(med),
         otp                = T.nullable(T.string({ max=16 })),
       }) },
@@ -1452,6 +1517,7 @@ return {
       content_type = "application/json",
       json = T.object({
         key                = T.string({ max=256 }),
+        userVerificationToken = T.nullable(T.string({ max=4096 })),
         masterPasswordHash = med,
         -- Rust: NumberOrString (DisableAuthenticatorData.type). Same
         -- TwoFactorType enum as "2fa disable" above -- 0-8, not 0-255.
@@ -1467,6 +1533,7 @@ return {
         key4 = T.nullable(T.string({ max=64 })),
         key5 = T.nullable(T.string({ max=64 })),
         nfc  = T.boolean(),
+        userVerificationToken = T.nullable(T.string({ max=4096 })),
         masterPasswordHash = T.nullable(med),
         otp                = T.nullable(T.string({ max=16 })),
       }) },
@@ -1477,6 +1544,7 @@ return {
         host               = T.string({ max=256 }),
         clientSecret       = T.string({ max=256 }),
         clientId           = T.string({ max=128 }),
+        userVerificationToken = T.nullable(T.string({ max=4096 })),
         masterPasswordHash = T.nullable(med),
         otp                = T.nullable(T.string({ max=16 })),
       }) },
@@ -1485,6 +1553,7 @@ return {
       content_type = "application/json",
       json = T.object({
         email              = T.email(),
+        userVerificationToken = T.nullable(T.string({ max=4096 })),
         masterPasswordHash = T.nullable(med),
         otp                = T.nullable(T.string({ max=16 })),
       }) },
@@ -1493,6 +1562,7 @@ return {
       json = T.object({
         email              = T.email(),
         token              = T.string({ max=16 }),
+        userVerificationToken = T.nullable(T.string({ max=4096 })),
         masterPasswordHash = T.nullable(med),
         otp                = T.nullable(T.string({ max=16 })),
       }) },
@@ -1567,18 +1637,17 @@ return {
           }),
         }),
         masterPasswordHash = T.nullable(med),
+        userVerificationToken = T.nullable(T.string({ max=4096 })),
         otp                = T.nullable(T.string({ max=16 })),
       }) },
-    -- DeleteU2FData.master_password_hash is a plain (non-Option) String -
-    -- required, not nullable (a real gap - was previously nullable here);
-    -- there is no `otp` field on this struct at all (harmless to keep
-    -- accepting it defensively, but it's not real).
+    -- 1.37.5 uses userVerificationToken; retain legacy fields for older clients.
     { name = "webauthn delete", method = "DELETE", path = [[^/api/two-factor/webauthn$]],
       content_type = "application/json",
       json = T.object({
         -- Rust: NumberOrString (DeleteU2FData.id)
         id                 = T.number_or_string({ integer=true, min=1, max=5 }),
         masterPasswordHash = med,
+        userVerificationToken = T.nullable(T.string({ max=4096 })),
         otp                = T.nullable(T.string({ max=16 })),
       }) },
 
@@ -1729,10 +1798,27 @@ return {
       content_type = "application/json",
       json = T.object({ ids = T.nullable(T.array(T.uuid(), { max=2000 })) }) },
     { name = "org user restore",       method = "PUT", path = "^/api/organizations/" .. U .. "/users/" .. U .. "/restore$", no_body = true },
+    { name = "org user restore vnext", method = "PUT", path = "^/api/organizations/" .. U .. "/users/" .. U .. "/restore/vnext$", no_body = true },
     { name = "org users restore-bulk", method = "PUT", path = "^/api/organizations/" .. U .. "/users/restore$",
       content_type = "application/json", json = bulk_uuid_ids },
 
     -- Account recovery / reset-password
+    { name = "org user recover account", method = "PUT",
+      path = "^/api/organizations/" .. U .. "/users/" .. U .. "/recover-account$",
+      content_type = "application/json",
+      json = T.object({
+        newMasterPasswordHash = T.nullable(med),
+        key = T.nullable(enc),
+        authenticationData = T.nullable(T.object({
+          salt = sml, Salt = sml,
+          kdf = kdf_data, Kdf = kdf_data,
+          masterPasswordAuthenticationHash = med, MasterPasswordAuthenticationHash = med,
+        })),
+        unlockData = T.nullable(T.object({
+          salt = sml, kdf = kdf_data, masterKeyWrappedUserKey = enc,
+        }, { required = { salt=true, kdf=true, masterKeyWrappedUserKey=true } })),
+        resetMasterPassword = T.boolean(), resetTwoFactor = T.boolean(),
+      }) },
     { name = "org user reset-pw-details", method = "GET",
       path = "^/api/organizations/" .. U .. "/users/" .. U .. "/reset-password-details$", no_body = true },
     -- OrganizationUserResetPasswordRequest: both fields required (a real gap).
@@ -1923,6 +2009,9 @@ return {
         deviceIdentifier = T.uuid(),
         email            = T.email(),
         publicKey        = T.string({ max=4096 }),
+        -- Sent by current Android clients; Vaultwarden 1.37.5 ignores both.
+        type              = T.number({ integer=true, min=0, max=2 }),
+        fingerprintPhrase = T.string({ max=512, not_match="[\\x00-\\x1f\\x7f]" }),
       }, { required = { accessCode=true, deviceIdentifier=true, email=true, publicKey=true } }) },
     { name = "auth-request get",    method = "GET",  path = "^/api/auth-requests/" .. U .. "$", no_body = true },
     -- AuthResponseRequest: deviceIdentifier/key/requestApproved required;
