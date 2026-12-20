@@ -1612,12 +1612,9 @@ return {
         masterPasswordHash = T.nullable(med),
         otp                = T.nullable(T.string({ max=16 })),
       }) },
-    -- SendEmailLoginData: device_identifier is a plain (non-Option) DeviceId -
-    -- required, not nullable (a real gap - was previously nullable here);
-    -- email/master_password_hash/device_identifier each carry a
-    -- #[serde(alias = "Email"/"MasterPasswordHash"/"DeviceIdentifier")] -
-    -- both casings accepted. All found via a full field-by-field re-audit
-    -- against current source.
+    -- Vaultwarden 1.37.5 accepts either casing for email, password hash and
+    -- device identifier. The identifier is optional; the backend determines
+    -- which credentials are needed for the particular login flow.
     { name = "2fa send-email",    method = "POST", path = [[^/api/two-factor/send-email-login$]],
       content_type = "application/json",
       json = T.object({

@@ -51,6 +51,12 @@ check("POST", "/identity/accounts/register/send-verification-email", {email="a@e
 check("GET", "/api/accounts/keys", nil, false)
 check("POST", "/api/accounts/key-management/user-key-id", {userKeyId=string.rep("a", 32)}, false)
 check("POST", "/api/accounts/key-management/user-key-id", {userKeyId=string.rep("a", 31)}, true)
+local email_resend = "/api/two-factor/send-email-login"
+-- Android password login omits both the null SSO token and device identifier.
+check("POST", email_resend, {Email="a@example.test", MasterPasswordHash="hash"}, false)
+check("POST", email_resend, {email="a@example.test", deviceIdentifier=id}, false)
+check("POST", email_resend, {Email="a@example.test", DeviceIdentifier="invalid"}, true)
+check("POST", email_resend, {Email="a@example.test", SsoEmail2FaSessionToken="token"}, true)
 for _, provider in ipairs({"duo", "email", "yubikey", "webauthn/all"}) do
   local path = "/api/two-factor/" .. provider
   check("DELETE", path, {userVerificationToken="token"}, false)
