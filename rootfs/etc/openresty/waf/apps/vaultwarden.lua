@@ -217,6 +217,8 @@ local cipher_body = T.with_check(T.object({
     uris                 = T.nullable(T.array(cipher_uri, { max = 100 })),
     passwordRevisionDate = T.nullable(T.iso8601()),
     autofillOnPageLoad   = nu_bool,
+    -- Android retains this flag when editing an existing login item.
+    httpAuthenticationEnabled = nu_bool,
     fido2Credentials     = T.nullable(T.array(fido2_credential, { max = 50 })),
     response             = nu_enc,
   })),
@@ -371,6 +373,22 @@ local attachment_init_body = T.object({
 }, { required = { key=true, fileName=true, fileSize=true } })
 
 -- ---------------------------------------------------------------------------
+-- Send file metadata may contain a string from older clients or an integer
+-- from Android 2026.12.0. Preserve the existing string allowance.
+local send_file_size_string = T.string({ max=32 })
+local send_file_size_number = T.number({ integer=true, min=0, max=2147483647 })
+local send_file_size = T.with_check(T.any(), function(v, path)
+  if type(v) == "string" then return send_file_size_string(v, path) end
+  return send_file_size_number(v, path)
+end, {
+  { value=true, label="boolean instead of file size" },
+  { value=-1, label="negative file size" },
+  { value=2147483648, label="file size above Android integer range" },
+}, {
+  { value=123, label="numeric file size" },
+  { value="123", label="string file size" },
+})
+
 -- Send body: shared by send-create (POST /api/sends) and
 -- send-create-file (POST /api/sends/file/v2)
 -- (src/api/core/sends.rs: SendData)
@@ -401,8 +419,8 @@ local send_body = T.object({
   })),
   file = T.nullable(T.object({
     fileName = nu_enc,
-    id       = nu_uuid,
-    size     = T.nullable(T.string({ max=32 })),
+    id       = T.nullable(T.string({ max=64, match=[[^]] .. T.fileid_re .. [[$]] })),
+    size     = T.nullable(send_file_size),
     sizeName = T.nullable(T.string({ max=32 })),
   })),
 }, { required = { type=true, key=true, name=true, deletionDate=true, disabled=true } })

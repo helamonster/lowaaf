@@ -171,6 +171,31 @@ check("PUT", "/api/ciphers/" .. id, cipher, true)
 cipher.encryptedByKeyId = 42
 check("PUT", "/api/ciphers/" .. id, cipher, true)
 
+local login_flag = {type=1, name="encrypted", login={httpAuthenticationEnabled=true}}
+check("POST", "/api/ciphers", login_flag, false)
+check("PUT", "/api/ciphers/" .. id, login_flag, false)
+login_flag.login.httpAuthenticationEnabled = false
+check("PUT", "/api/ciphers/" .. id, login_flag, false)
+login_flag.login.httpAuthenticationEnabled = "true"
+check("PUT", "/api/ciphers/" .. id, login_flag, true)
+
+local file_send = {type=1, key="encrypted", name="encrypted", deletionDate="2026-12-21T00:00:00Z",
+  disabled=false, file={fileName="encrypted", id=string.rep("a", 64), size=12}}
+check("PUT", "/api/sends/" .. id, file_send, false)
+file_send.file.size = "12"
+check("PUT", "/api/sends/" .. id, file_send, false)
+file_send.file.id = id
+check("PUT", "/api/sends/" .. id, file_send, false)
+file_send.file.size = "legacy size"
+check("PUT", "/api/sends/" .. id, file_send, false)
+file_send.file.size = true
+check("PUT", "/api/sends/" .. id, file_send, true)
+file_send.file.size = 2147483648
+check("PUT", "/api/sends/" .. id, file_send, true)
+file_send.file.size = 12
+file_send.file.id = "bad/id"
+check("PUT", "/api/sends/" .. id, file_send, true)
+
 -- New Vaultwarden item types: values are encrypted strings, including dates.
 local item_types = {
   {6, "bankAccount", {bankName="encrypted", nameOnAccount="encrypted", accountType="encrypted",
