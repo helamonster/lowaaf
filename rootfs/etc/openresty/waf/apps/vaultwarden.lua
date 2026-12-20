@@ -506,6 +506,32 @@ local kdf_data = T.with_check(T.object({
   { value = { kdf=0 },           label = "kdfIterations and iterations both absent" },
 })
 
+-- Vaultwarden 1.37.5 accepts both current nested password data and the older
+-- newMasterPasswordHash/key pair. Android uses the server's PascalCase aliases
+-- inside authenticationData; the web vault uses camelCase.
+local password_auth_data = T.with_check(T.object({
+  salt = sml, Salt = sml,
+  kdf = kdf_data, Kdf = kdf_data,
+  masterPasswordAuthenticationHash = med, MasterPasswordAuthenticationHash = med,
+}), function(v, path)
+  if not (present(v, "salt") or present(v, "Salt")) then return false, path .. ": salt is required" end
+  if not (present(v, "kdf") or present(v, "Kdf")) then return false, path .. ": kdf is required" end
+  if not (present(v, "masterPasswordAuthenticationHash") or present(v, "MasterPasswordAuthenticationHash")) then
+    return false, path .. ": master password authentication hash is required"
+  end
+  return true
+end)
+
+local password_unlock_data = T.object({
+  salt = sml, kdf = kdf_data, masterKeyWrappedUserKey = enc,
+}, { required = { salt=true, kdf=true, masterKeyWrappedUserKey=true } })
+
+local function password_change_pair_check(v, path)
+  if present(v, "authenticationData") and present(v, "unlockData") then return true end
+  if present(v, "newMasterPasswordHash") and present(v, "key") then return true end
+  return false, path .. ": requires both authenticationData and unlockData, or both newMasterPasswordHash and key"
+end
+
 -- Folder body: encrypted name plus an optional id (src/api/core/folders.rs:
 -- FolderData.id — accepted on both create and update, though the server
 -- ignores it on create and the path param wins on update)
@@ -1216,15 +1242,17 @@ return {
       json = T.object({ avatarColor = T.nullable(T.string({ max=7, match=[[^#[0-9a-fA-F]{6}$]] })) }) },
 
     -- Password & KDF
-    -- Rust: ChangePassData (accounts.rs:502) -- all four fields non-Option.
+    -- ChangePassData supports both current nested and legacy flat payloads.
     { name = "password change", method = "POST", path = [[^/api/accounts/password$]],
       content_type = "application/json",
-      json = T.object({
+      json = T.with_check(T.object({
         masterPasswordHash    = med,
-        newMasterPasswordHash = med,
+        newMasterPasswordHash = T.nullable(med),
         masterPasswordHint    = T.nullable(sml),
-        key                   = enc,
-      }, { required = { masterPasswordHash=true, newMasterPasswordHash=true, key=true } }) },
+        key                   = nu_enc,
+        authenticationData    = T.nullable(password_auth_data),
+        unlockData            = T.nullable(password_unlock_data),
+      }, { required = { masterPasswordHash=true } }), password_change_pair_check) },
     -- Rust: ChangeKdfData (accounts.rs:601) -- masterPasswordHash/newMasterPasswordHash/
     -- key/authenticationData/unlockData are all non-Option, as are every field of
     -- AuthenticationData (accounts.rs:585) and UnlockData (accounts.rs:593).
@@ -1958,14 +1986,15 @@ return {
     { name = "emergency reject",      method = "POST", path = "^/api/emergency-access/" .. U .. "/reject$",       no_body = true },
     { name = "emergency view",        method = "POST", path = "^/api/emergency-access/" .. U .. "/view$",         no_body = true },
     { name = "emergency takeover",    method = "POST", path = "^/api/emergency-access/" .. U .. "/takeover$",     no_body = true },
-    -- EmergencyAccessPasswordData: both fields plain (non-Option) String -
-    -- required, same gap class as "emergency accept"/"confirm" above.
+    -- EmergencyAccessPasswordData accepts the current or legacy password pair.
     { name = "emergency password",    method = "POST", path = "^/api/emergency-access/" .. U .. "/password$",
       content_type = "application/json",
-      json = T.object({
-        newMasterPasswordHash = med,
-        key                   = enc,
-      }, { required = { newMasterPasswordHash=true, key=true } }) },
+      json = T.with_check(T.object({
+        newMasterPasswordHash = T.nullable(med),
+        key                   = nu_enc,
+        authenticationData    = T.nullable(password_auth_data),
+        unlockData            = T.nullable(password_unlock_data),
+      }), password_change_pair_check) },
     { name = "emergency policies",    method = "GET",  path = "^/api/emergency-access/" .. U .. "/policies$",     no_body = true },
 
     -- PUBLIC API (LDAP / directory-connector sync) ---------------------------

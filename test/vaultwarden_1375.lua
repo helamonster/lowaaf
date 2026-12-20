@@ -57,6 +57,22 @@ check("PUT", org .. "/recover-account", {
   resetMasterPassword=true,
 }, false)
 check("PUT", org .. "/recover-account", {unexpected=true}, true)
+local kdf = {kdfType=0, iterations=600000}
+local auth = {Salt="a@example.test", Kdf=kdf, MasterPasswordAuthenticationHash=""}
+local unlock = {salt="a@example.test", kdf=kdf, masterKeyWrappedUserKey="encrypted"}
+for _, case in ipairs({{"/api/accounts/password", true}, {"/api/emergency-access/" .. id .. "/password", false}}) do
+  local path, needs_current = case[1], case[2]
+  local current = needs_current and "" or nil
+  check("POST", path, {masterPasswordHash=current, authenticationData=auth, unlockData=unlock}, false)
+  check("POST", path, {masterPasswordHash=current,
+    authenticationData={salt="a@example.test", kdf=kdf, masterPasswordAuthenticationHash=""}, unlockData=unlock}, false)
+  check("POST", path, {masterPasswordHash=current, newMasterPasswordHash="", key="encrypted"}, false)
+  check("POST", path, {masterPasswordHash=current, authenticationData=auth}, true)
+  check("POST", path, {masterPasswordHash=current, newMasterPasswordHash=""}, true)
+  check("POST", path, {masterPasswordHash=current, authenticationData={Salt="a@example.test",Kdf=kdf}, unlockData=unlock}, true)
+  check("POST", path, {masterPasswordHash=current, authenticationData=auth, unlockData={salt="a@example.test",kdf=kdf}}, true)
+end
+check("POST", "/api/accounts/password", {authenticationData=auth, unlockData=unlock}, true)
 local two_factor_cases = {
   {"POST", "/api/two-factor/authenticator", {key="key", token=123456}},
   {"PUT", "/api/two-factor/authenticator", {key="key", token="123456"}},
