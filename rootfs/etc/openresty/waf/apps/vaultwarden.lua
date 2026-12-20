@@ -466,6 +466,8 @@ end)
 
 local password_unlock_data = T.object({
   salt = sml, kdf = kdf_data, masterKeyWrappedUserKey = enc,
+  -- Current SDK payloads may include this field; Vaultwarden 1.37.5 ignores it.
+  containedKeyId = T.nullable(T.string({ max=256 })),
 }, { required = { salt=true, kdf=true, masterKeyWrappedUserKey=true } })
 
 local function password_change_pair_check(v, path)
@@ -1253,27 +1255,17 @@ return {
         authenticationData    = T.nullable(password_auth_data),
         unlockData            = T.nullable(password_unlock_data),
       }, { required = { masterPasswordHash=true } }), password_change_pair_check) },
-    -- Rust: ChangeKdfData (accounts.rs:601) -- masterPasswordHash/newMasterPasswordHash/
-    -- key/authenticationData/unlockData are all non-Option, as are every field of
-    -- AuthenticationData (accounts.rs:585) and UnlockData (accounts.rs:593).
+    -- 1.37.5 requires the current password hash and nested authentication and
+    -- unlock data. Older clients may also send the legacy hash and key fields.
     { name = "kdf change", method = "POST", path = [[^/api/accounts/kdf$]],
       content_type = "application/json",
       json = T.object({
         masterPasswordHash    = med,
         newMasterPasswordHash = med,
         key                   = enc,
-        authenticationData = T.object({
-          salt = sml,
-          kdf  = kdf_data,
-          masterPasswordAuthenticationHash = med,
-        }, { required = { salt=true, kdf=true, masterPasswordAuthenticationHash=true } }),
-        unlockData = T.object({
-          salt                    = sml,
-          kdf                     = kdf_data,
-          masterKeyWrappedUserKey = enc,
-        }, { required = { salt=true, kdf=true, masterKeyWrappedUserKey=true } }),
-      }, { required = { masterPasswordHash=true, newMasterPasswordHash=true, key=true,
-                         authenticationData=true, unlockData=true } }) },
+        authenticationData = password_auth_data,
+        unlockData = password_unlock_data,
+      }, { required = { masterPasswordHash=true, authenticationData=true, unlockData=true } }) },
     -- Keys
     -- /accounts/key does not exist in Vaultwarden; kept to avoid 404-before-proxy on old clients
     { name = "key update",  method = "POST", path = [[^/api/accounts/key$]],  content_type = "application/json" },

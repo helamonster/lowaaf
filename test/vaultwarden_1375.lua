@@ -91,6 +91,20 @@ for _, case in ipairs({{"/api/accounts/password", true}, {"/api/emergency-access
   check("POST", path, {masterPasswordHash=current, authenticationData=auth, unlockData={salt="a@example.test",kdf=kdf}}, true)
 end
 check("POST", "/api/accounts/password", {authenticationData=auth, unlockData=unlock}, true)
+local kdf_path = "/api/accounts/kdf"
+local kdf_auth_web = {salt="a@example.test", kdf=kdf, masterPasswordAuthenticationHash=""}
+check("POST", kdf_path, {masterPasswordHash="", authenticationData=kdf_auth_web, unlockData=unlock}, false)
+check("POST", kdf_path, {masterPasswordHash="", authenticationData=kdf_auth_web,
+  unlockData={salt="a@example.test", kdf=kdf, masterKeyWrappedUserKey="encrypted", containedKeyId=ngx.null}}, false)
+check("POST", kdf_path, {masterPasswordHash="", authenticationData=kdf_auth_web,
+  unlockData={salt="a@example.test", kdf=kdf, masterKeyWrappedUserKey="encrypted", containedKeyId=string.rep("x", 257)}}, true)
+check("POST", kdf_path, {masterPasswordHash="", authenticationData=auth, unlockData=unlock,
+  newMasterPasswordHash="", key="encrypted"}, false)
+check("POST", kdf_path, {authenticationData=auth, unlockData=unlock}, true)
+check("POST", kdf_path, {masterPasswordHash="", unlockData=unlock}, true)
+check("POST", kdf_path, {masterPasswordHash="", authenticationData=auth}, true)
+check("POST", kdf_path, {masterPasswordHash="", authenticationData={Salt="a@example.test",Kdf=kdf}, unlockData=unlock}, true)
+check("POST", kdf_path, {masterPasswordHash="", authenticationData=auth, unlockData=unlock, key=42}, true)
 local two_factor_cases = {
   {"POST", "/api/two-factor/authenticator", {key="key", token=123456}},
   {"PUT", "/api/two-factor/authenticator", {key="key", token="123456"}},
