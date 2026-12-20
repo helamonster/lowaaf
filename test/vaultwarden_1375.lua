@@ -30,6 +30,24 @@ check("GET", "/icons/example.com/icon.png", nil, false, { ["User-Agent"]=dalvik 
 check("GET", "/api/accounts/keys", nil, true, { ["User-Agent"]=dalvik })
 check("POST", "/identity/accounts/register/verification-email-clicked", {email="a@example.test", emailVerificationToken="token"}, false)
 check("POST", "/identity/accounts/register/verification-email-clicked", {email="a@example.test"}, true)
+local registration_kdf = {kdfType=0, iterations=600000}
+local registration_auth = {Kdf=registration_kdf, Salt="a@example.test", MasterPasswordAuthenticationHash=""}
+local registration_unlock = {kdf=registration_kdf, salt="a@example.test", masterKeyWrappedUserKey="encrypted"}
+for _, path in ipairs({"/identity/accounts/register/finish", "/identity/accounts/register"}) do
+  check("POST", path, {email="a@example.test", kdf=0, kdfIterations=600000, key="encrypted", masterPasswordHash=""}, false)
+  check("POST", path, {email="a@example.test", kdfType=0, iterations=600000, userSymmetricKey="encrypted", masterPasswordHash=""}, false)
+  check("POST", path, {email="a@example.test", kdf=0, kdfIterations=600000, key="encrypted", master_password_hash=""}, false)
+  check("POST", path, {email="a@example.test", MasterPasswordAuthentication=registration_auth, MasterPasswordUnlock=registration_unlock}, false)
+  check("POST", path, {email="a@example.test", masterPasswordAuthentication={kdf=registration_kdf, salt="a@example.test", hash=""},
+    masterPasswordUnlock={kdf=registration_kdf, salt="a@example.test", key="encrypted"}}, false)
+  check("POST", path, {email="a@example.test", MasterPasswordAuthentication=registration_auth}, true)
+  check("POST", path, {email="a@example.test", MasterPasswordAuthentication={Kdf=registration_kdf, Salt="a@example.test"}, MasterPasswordUnlock=registration_unlock}, true)
+  check("POST", path, {email="a@example.test", MasterPasswordAuthentication=registration_auth, MasterPasswordUnlock={kdf=registration_kdf, salt="a@example.test"}}, true)
+  check("POST", path, {email="a@example.test", kdf=0, kdfIterations=600000, key="encrypted"}, true)
+  check("POST", path, {MasterPasswordAuthentication=registration_auth, MasterPasswordUnlock=registration_unlock}, true)
+end
+check("POST", "/identity/accounts/register/send-verification-email", {email="a@example.test",receiveMarketingEmails=false}, false)
+check("POST", "/identity/accounts/register/send-verification-email", {email="a@example.test",receiveMarketingEmails="false"}, true)
 check("GET", "/api/accounts/keys", nil, false)
 check("POST", "/api/accounts/key-management/user-key-id", {userKeyId=string.rep("a", 32)}, false)
 check("POST", "/api/accounts/key-management/user-key-id", {userKeyId=string.rep("a", 31)}, true)

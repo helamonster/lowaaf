@@ -174,7 +174,7 @@ end
 
 -- True when `key` is present and non-null in table `v` - shared by every
 -- "primary serde name OR its alias, at least one required" cross-field check
--- in this file (share_cipher_check, kdf_alias_check, register_key_check, ...).
+-- in this file (share_cipher_check, kdf_alias_check, register_compat_check, ...).
 local function present(v, key)
   return v[key] ~= nil and v[key] ~= ngx.null
 end
@@ -333,21 +333,8 @@ local asym_keys_schema = { encryptedPrivateKey = enc, publicKey = T.string({ max
 local asym_keys_body   = T.object(asym_keys_schema, { required = { encryptedPrivateKey=true, publicKey=true } })
 local keys_data        = T.nullable(asym_keys_body)
 
--- RegisterData.key (accounts.rs:100) is a required String, aliased as
--- userSymmetricKey by newer clients. opts.required can only enforce a single
--- fixed key name, not "one of these two aliases", so that constraint needs an
--- explicit cross-field check (same with_check pattern as cipher_type_check).
--- kdf/kdfIterations are `required` at the flat T.object level below, but
--- that only checks the *primary* serde name is present - a client sending
--- just the alias (kdfType/iterations) would otherwise be wrongly denied as
--- "missing required field 'kdf'" even though the real server accepts it.
--- So those two aren't in opts.required at all; this function enforces the
--- real "primary name OR its alias" requirement for all three OR-pairs.
--- (`present` itself is defined near the top of the file, before cipher_body,
--- since share_cipher_check below also needs it.)
--- Shared by every body that #[serde(flatten)]s KDFData (RegisterData,
--- SetPasswordData): kdf/kdfIterations are required at the Rust level, but
--- each has an alias, so "at least one of the pair" is the real requirement.
+-- KDFData permits aliases for its required type and iteration count. Shared
+-- by nested KDF data and legacy flattened registration/set-password bodies.
 local function kdf_alias_check(v, path)
   if type(v) ~= "table" then return true end
   if not present(v, "kdf") and not present(v, "kdfType") then
@@ -358,51 +345,6 @@ local function kdf_alias_check(v, path)
   end
   return true
 end
-local function register_key_check(v, path)
-  if type(v) ~= "table" then return true end
-  if not present(v, "key") and not present(v, "userSymmetricKey") then
-    return false, path .. ": one of 'key' or 'userSymmetricKey' is required"
-  end
-  return kdf_alias_check(v, path)
-end
-
--- KDFData (#[serde(flatten)] into RegisterData) declares 4 aliases this
--- schema previously missed entirely: kdf/"kdfType", kdfIterations/
--- "iterations", kdfMemory/"memory", kdfParallelism/"parallelism" - found via
--- a full field-by-field re-audit against current source.
-local register_body = T.with_check(T.object({
-  email              = T.email(),
-  kdf                = T.number({ integer=true, min=0, max=1 }),
-  kdfType            = T.number({ integer=true, min=0, max=1 }),   -- serde alias
-  kdfIterations      = T.number({ integer=true, min=1, max=2000000 }),
-  iterations         = T.number({ integer=true, min=1, max=2000000 }),   -- serde alias
-  kdfMemory          = nu_kdf_memory,
-  memory             = nu_kdf_memory,                              -- serde alias
-  kdfParallelism     = nu_kdf_parallelism,
-  parallelism        = nu_kdf_parallelism,                         -- serde alias
-  key                = T.nullable(enc),   -- serde primary name
-  userSymmetricKey   = T.nullable(enc),   -- serde alias sent by newer clients
-  keys               = keys_data,         -- serde primary name
-  userAsymmetricKeys = keys_data,         -- serde alias sent by newer clients
-  masterPasswordHash = med,
-  masterPasswordHint = nu_sml,
-  name               = nu_sml,
-  organizationUserId = nu_uuid,
-  -- register/finish only: verification token returned by send-verification-email
-  emailVerificationToken           = T.nullable(T.string({ max=4096 })),
-  acceptEmergencyAccessId          = nu_uuid,
-  acceptEmergencyAccessInviteToken = T.nullable(T.string({ max=4096 })),
-  orgInviteToken     = T.nullable(T.string({ max=4096 })),  -- serde primary name
-  token              = T.nullable(T.string({ max=4096 })),  -- serde alias
-}, { required = { email=true, masterPasswordHash=true } }), register_key_check, {
-  { value = { email="a@a.com", kdf=0, kdfIterations=1, masterPasswordHash="a" },
-    label = "key and userSymmetricKey both absent" },
-  { value = { email="a@a.com", key="a", kdfIterations=1, masterPasswordHash="a" },
-    label = "kdf and kdfType both absent" },
-  { value = { email="a@a.com", key="a", kdf=0, masterPasswordHash="a" },
-    label = "kdfIterations and iterations both absent" },
-})
-
 -- ---------------------------------------------------------------------------
 -- Shared body for bulk cipher operations: archive, unarchive, bulk-delete
 -- (src/api/core/ciphers.rs: CipherIdsData)
@@ -531,6 +473,62 @@ local function password_change_pair_check(v, path)
   if present(v, "newMasterPasswordHash") and present(v, "key") then return true end
   return false, path .. ": requires both authenticationData and unlockData, or both newMasterPasswordHash and key"
 end
+
+-- Registration uses distinct current (nested) and legacy (flat) payloads.
+-- The server accepts the listed PascalCase authentication aliases from Android.
+local register_auth_data = T.with_check(T.object({
+  kdf = kdf_data, Kdf = kdf_data, salt = sml, Salt = sml,
+  hash = med, masterPasswordAuthenticationHash = med, MasterPasswordAuthenticationHash = med,
+}), function(v, path)
+  if not (present(v, "kdf") or present(v, "Kdf")) then return false, path .. ": kdf is required" end
+  if not (present(v, "salt") or present(v, "Salt")) then return false, path .. ": salt is required" end
+  if not (present(v, "hash") or present(v, "masterPasswordAuthenticationHash") or present(v, "MasterPasswordAuthenticationHash")) then
+    return false, path .. ": authentication hash is required"
+  end
+  return true
+end)
+
+local register_unlock_data = T.with_check(T.object({
+  kdf = kdf_data, salt = sml, key = enc, masterKeyWrappedUserKey = enc,
+}, { required = { kdf=true, salt=true } }), function(v, path)
+  if not (present(v, "key") or present(v, "masterKeyWrappedUserKey")) then
+    return false, path .. ": unlock key is required"
+  end
+  return true
+end)
+
+local function register_compat_check(v, path)
+  local auth = present(v, "masterPasswordAuthentication") or present(v, "MasterPasswordAuthentication")
+  local unlock = present(v, "masterPasswordUnlock") or present(v, "MasterPasswordUnlock")
+  if auth and unlock then return true end
+  if (present(v, "masterPasswordHash") or present(v, "master_password_hash"))
+     and (present(v, "key") or present(v, "userSymmetricKey")) then
+    return kdf_alias_check(v, path)
+  end
+  return false, path .. ": requires a complete current or legacy registration payload"
+end
+
+local register_body = T.with_check(T.object({
+  email = T.email(),
+  kdf = T.number({ integer=true, min=0, max=1 }),
+  kdfType = T.number({ integer=true, min=0, max=1 }),
+  kdfIterations = T.number({ integer=true, min=1, max=2000000 }),
+  iterations = T.number({ integer=true, min=1, max=2000000 }),
+  kdfMemory = nu_kdf_memory, memory = nu_kdf_memory,
+  kdfParallelism = nu_kdf_parallelism, parallelism = nu_kdf_parallelism,
+  key = nu_enc, userSymmetricKey = nu_enc,
+  keys = keys_data, userAsymmetricKeys = keys_data,
+  masterPasswordHash = med, master_password_hash = med, masterPasswordHint = nu_sml,
+  masterPasswordAuthentication = T.nullable(register_auth_data),
+  MasterPasswordAuthentication = T.nullable(register_auth_data),
+  masterPasswordUnlock = T.nullable(register_unlock_data),
+  MasterPasswordUnlock = T.nullable(register_unlock_data),
+  name = nu_sml, organizationUserId = nu_uuid,
+  emailVerificationToken = T.nullable(T.string({ max=4096 })),
+  acceptEmergencyAccessId = nu_uuid,
+  acceptEmergencyAccessInviteToken = T.nullable(T.string({ max=4096 })),
+  orgInviteToken = T.nullable(T.string({ max=4096 })), token = T.nullable(T.string({ max=4096 })),
+}, { required = { email=true } }), register_compat_check)
 
 -- Folder body: encrypted name plus an optional id (src/api/core/folders.rs:
 -- FolderData.id — accepted on both create and update, though the server
@@ -981,6 +979,8 @@ return {
       json = T.object({
         email = T.email(),
         name  = nu_sml,
+        -- Android includes this field; Vaultwarden 1.37.5 ignores it.
+        receiveMarketingEmails = T.boolean(),
       }, { required = { email=true } }) },
     { name = "register verification-email-clicked", method = "POST",
       path = [[^/identity/accounts/register/verification-email-clicked$]],
