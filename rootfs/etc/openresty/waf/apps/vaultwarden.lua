@@ -849,6 +849,11 @@ return {
 
     -- AUTHENTICATION --------------------------------------------------------
 
+    -- Vaultwarden 1.38.0: public first step of passkey login. The backend
+    -- applies its own availability and rate-limit checks.
+    { name = "passkey login assertion options", method = "GET",
+      path = [[^/identity/accounts/webauthn/assertion-options$]], no_body = true },
+
     {
       name         = "login",
       method       = "POST",
@@ -1143,10 +1148,11 @@ return {
     { name = "cipher admin create", method = "POST", path = [[^/api/ciphers/admin$]],
       content_type = "application/json",
       json = share_cipher_body },
-    -- Org cipher list: query param only, no body
-    -- OrgIdData.organizationId is required (a real gap).
+    -- Vaultwarden 1.38.0 optionally includes members' My Items in reports.
+    -- organizationId remains required; older clients may omit the flag.
     { name = "org cipher details", method = "GET", path = [[^/api/ciphers/organization-details$]],
-      query = T.object({ organizationId = T.uuid() }, { required = { organizationId=true } }), no_body = true },
+      query = T.object({ organizationId = T.uuid(), includeMemberItems = T.bool_query() },
+        { required = { organizationId=true } }), no_body = true },
     -- POST alias for cipher create (some older clients use /ciphers/create).
     -- Same ShareCipherData wrapper as "cipher share"/"cipher admin create",
     -- not a bare cipher_body (src/api/core/ciphers.rs: post_ciphers_create).
@@ -1301,6 +1307,9 @@ return {
       content_type = "application/json",
       json = asym_keys_body },
     { name = "keys get", method = "GET", path = [[^/api/accounts/keys$]], no_body = true },
+    -- Vaultwarden authenticates the caller and returns that account's data.
+    { name = "key rotation data", method = "GET",
+      path = [[^/api/accounts/key-management/key-rotation-data$]], no_body = true },
     -- KeyIdData: the user key ID is 32 lowercase hexadecimal characters.
     { name = "user key id", method = "POST", path = [[^/api/accounts/key-management/user-key-id$]],
       content_type = "application/json",

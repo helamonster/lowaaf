@@ -27,6 +27,7 @@ const EMAIL              = process.env.BW_EMAIL    || 'waftest@example.com';
 const PASSWORD           = process.env.BW_PASSWORD || 'WafTest1234!';
 const SERVER             = process.env.BW_SERVER   || 'https://localhost:8443';
 const TOLERATE_EXISTING  = process.env.BW_TOLERATE_EXISTING === '1';
+const CLIENT_VERSION     = process.env.BW_CLIENT_VERSION || '2026.12.0';
 const ITERATIONS = 600000;
 
 function hkdfExpand(prk, info, len) {
@@ -62,7 +63,12 @@ function post(url, raw, contentType) {
     const opts = {
       hostname: u.hostname, port: u.port || (u.protocol === 'https:' ? 443 : 80),
       path: u.pathname, method: 'POST',
-      headers: { 'Content-Type': contentType, 'Content-Length': Buffer.byteLength(raw) },
+      headers: {
+        'Content-Type': contentType,
+        'Content-Length': Buffer.byteLength(raw),
+        'Accept': 'application/json',
+        'Bitwarden-Client-Version': CLIENT_VERSION,
+      },
     };
     if (u.protocol === 'https:') opts.rejectUnauthorized = false;
     const req = transport.request(opts, res => {
@@ -99,8 +105,22 @@ function postForm(url, fields) {
     privateKeyEncoding: { type: 'pkcs8', format: 'der' },
   });
 
-  const res = await postJson(SERVER + '/identity/accounts/register', {
-    email: EMAIL, masterPasswordHash, masterPasswordHint: '', name: 'WAF Test',
+  // The registration flow returns a token directly when test email verification
+  // is disabled. Production configurations that send email need a real client.
+  const verification = await postJson(SERVER + '/identity/accounts/register/send-verification-email', {
+    email: EMAIL, name: 'WAF Test',
+  });
+  let emailVerificationToken;
+  if (verification.status === 200) {
+    try { emailVerificationToken = JSON.parse(verification.body); } catch (_) { /* handled below */ }
+  }
+  if (typeof emailVerificationToken !== 'string' || !emailVerificationToken) {
+    process.stderr.write('Registration verification did not return a token: HTTP ' + verification.status + '\n');
+    process.exit(1);
+  }
+
+  const res = await postJson(SERVER + '/identity/accounts/register/finish', {
+    email: EMAIL, emailVerificationToken, masterPasswordHash, masterPasswordHint: '', name: 'WAF Test',
     kdf: 0, kdfIterations: ITERATIONS, key: protectedSymKey,
     keys: {
       encryptedPrivateKey: encrypt(privateKey, symKey.slice(0, 32), symKey.slice(32, 64)),

@@ -280,6 +280,7 @@ case "$1" in
 		resty -I rootfs/etc/openresty test/password_fields.lua || exit 1
 		if [ -z "$APP" ] || [ "$APP" = "all" ] || [ "$APP" = "vaultwarden" ]; then
 			resty -I rootfs/etc/openresty test/vaultwarden_1375.lua || exit 1
+			resty -I rootfs/etc/openresty test/vaultwarden_1380.lua || exit 1
 		fi
 		if [ -z "$APP" ] || [ "$APP" = "all" ] ; then
 

@@ -6,6 +6,8 @@
 # Usage:
 #   bash bw_test_live.sh            # wipes VW volume, registers fresh account, runs tests
 #   bash bw_test_live.sh --no-reset # skip volume wipe, reuse existing account (faster)
+#   VW_TEST_EMAIL and VW_TEST_PASSWORD select the account for either mode.
+#   Reset runs `docker compose down -v`, removing all volumes in the main stack.
 #
 # Pre-requisites:
 #   • Docker stack running: bash tools.sh docker-test-up
@@ -17,8 +19,8 @@ COMPOSE_FILE="$SCRIPT_DIR/docker/docker-compose.yml"
 REGISTER_JS="$SCRIPT_DIR/docker/vaultwarden/register.js"
 
 SERVER="https://localhost:8443"
-EMAIL="waftest@example.com"
-PASSWORD="WafTest1234!"
+EMAIL="${VW_TEST_EMAIL:-waftest@example.com}"
+PASSWORD="${VW_TEST_PASSWORD:-WafTest1234!}"
 DATA_DIR="$(mktemp -d /tmp/bw-live-test-XXXXXX)"
 
 RESET=true
@@ -387,16 +389,16 @@ fi
 
 section "WAF"
 
-ALL_LOGS=$(docker compose -f "$COMPOSE_FILE" logs --no-log-prefix openresty 2>/dev/null || echo "")
+ALL_LOGS=$(docker compose -f "$COMPOSE_FILE" logs --no-log-prefix openresty 2>/dev/null | tr -d '\000' || echo "")
 NEW_LOGS=$(printf '%s' "$ALL_LOGS" | tail -n +"$((LOG_OFFSET + 1))")
 
-BLOCKS=$(printf '%s' "$NEW_LOGS" | grep -cE '\[waf\].*BLOCK|\[waf:block\]' 2>/dev/null || true)
+BLOCKS=$(printf '%s' "$NEW_LOGS" | grep -cE 'deny\(\): \[waf:vaultwarden\]' 2>/dev/null || true)
 DENIALS=$(printf '%s' "$NEW_LOGS" | grep -c 'HTTP/1\.[01]" 4[0-9][0-9]' 2>/dev/null || true)
 
 if [[ "$BLOCKS" -eq 0 ]]; then ok "zero WAF blocks"
 else
   fail "WAF blocks detected" "$BLOCKS"
-  printf '%s' "$NEW_LOGS" | grep -E '\[waf\].*BLOCK|\[waf:block\]' | sed 's/^/    /'
+  printf '%s' "$NEW_LOGS" | grep -E 'deny\(\): \[waf:vaultwarden\]' | sed 's/^/    /'
 fi
 
 TOTAL_REQ=$(printf '%s' "$NEW_LOGS" | grep -c '"[A-Z]* /' 2>/dev/null || true)

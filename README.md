@@ -263,7 +263,7 @@ An earlier offline run covered **2,108 routes and 209,674 cases** across all fou
 
 `online-test-full` sends real HTTP requests through the WAF inside OpenResty and inspects the `X-WAF: block` response header to distinguish WAF denials from application responses:
 
-The local Vaultwarden 1.37.5 service enables WebSocket notifications and the experimental `pm-32009-new-item-types` client flag for testing bank account, driver's license, and passport items. The WAF policy accepts their request schemas; validate the complete workflows with real clients. The local proxy forwards both notification hubs to Vaultwarden's main HTTP port and passes the WebSocket upgrade headers.
+The local Vaultwarden 1.38.0 service enables WebSocket notifications and the experimental `pm-32009-new-item-types` client flag for testing bank account, driver's license, and passport items. The WAF policy accepts their request schemas; validate the complete workflows with real clients. The local proxy forwards both notification hubs to Vaultwarden's main HTTP port and passes the WebSocket upgrade headers.
 
 ```bash
 bash tools.sh docker-test-up          # start the local application test stack
@@ -282,7 +282,7 @@ VW_TEST_TOKEN_FILE=/path/to/test-access-token python3 test/vaultwarden_websocket
 
 The first command checks the anonymous hub on the HTTPS and HTTP test listeners. The second also checks the authenticated hub using a Vaultwarden access token read from a local file; use a disposable test account and protect the file as a credential. The test accepts the local stack's self-signed certificate. It checks HTTP upgrades, not SignalR messages, notification delivery, or mobile push.
 
-Vaultwarden 1.37.5 does not preserve the newer cipher `data` request field; the LOWAAF policy rejects it to avoid accepting a request that could discard that data. The [Android 2026.12.0 audit notes](notes/apps/vaultwarden/android-2026.12.0-audit.md) describe the tested behavior, other backend limitations, and workflows that remain untested.
+Vaultwarden 1.37.5 does not preserve the newer cipher `data` request field; the LOWAAF policy rejects it to avoid accepting a request that could discard that data. Vaultwarden 1.38.0 adds support for this format and other features that the current policy does not yet fully cover. The [Android 2026.12.0 audit notes](notes/apps/vaultwarden/android-2026.12.0-audit.md) describe the 1.37.5 findings; the [initial 1.38.0 review](notes/apps/vaultwarden/1.38.0-compatibility-review.md) lists changes needing further work.
 
 The runner temporarily forces block mode in the container for the duration of the test (by touching `/tmp/waf-block-mode`) and restores it on exit. A small number of offline cases are skipped in online mode where HTTP semantics differ — for example, nginx strips null bytes from headers before the WAF sees them, and URL-encoding collapses type mismatches to strings.
 
@@ -292,11 +292,13 @@ Running both suites together catches bug classes that neither catches alone:
 
 ### CLI integration tests
 
-A smaller set of end-to-end tests using the `bw` CLI client exercises the full Vaultwarden authentication and vault flow against the Docker stack:
+A smaller set of end-to-end tests using the `bw` CLI client exercises Vaultwarden authentication and vault operations against the Docker stack:
 
 ```bash
-bash tools.sh online-test-cli
+bash tools.sh online-test-cli --no-reset
 ```
+
+The `--no-reset` option uses an existing test account and preserves the stack's volumes. Set `VW_TEST_EMAIL` and `VW_TEST_PASSWORD` to select that account; defaults are provided for the test stack. Without `--no-reset`, the script runs `docker compose down -v` and removes the Compose stack's volumes, including the test databases.
 
 ---
 
@@ -334,7 +336,7 @@ The Docker stack exposes six ports:
 
 | Application | Status | Notes |
 |---|---|---|
-| [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `block` mode | 297 routes; compatibility with Vaultwarden 1.37.5 is being audited |
+| [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `block` mode | 299 routes; compatibility with Vaultwarden 1.38.0 needs review |
 | [MediaWiki](https://www.mediawiki.org) | `block` mode | 204 routes; index.php / api.php / load.php, mostly generated from a live `action=paraminfo` introspection dump |
 | [Jellyfin](https://github.com/jellyfin/jellyfin) | `block` mode | 366 routes; library, playback, session, admin schemas |
 | [Gitea](https://gitea.com) | `log` mode | 1,249 routes covering the REST API, web UI, and git smart-HTTP/LFS; requires real-traffic validation |
@@ -346,7 +348,7 @@ The Docker stack exposes six ports:
 This project is actively being developed and improved. Planned work includes:
 
 - **Gitea validation** — exercise the REST API, web UI, and git smart-HTTP/LFS policies against real traffic and refine them before switching from log mode
-- **Vaultwarden compatibility** — continue the audit against Vaultwarden 1.37.5
+- **Vaultwarden compatibility** — audit changes in Vaultwarden 1.38.0
 - **More application policies** — WordPress, Nextcloud, and others migrated to the framework
 - **Stricter schemas** — deeper JSON validation on more endpoints as real-traffic log analysis reveals actual request shapes
 - **Rate limiting integration** — per-route and per-client request rate limits
