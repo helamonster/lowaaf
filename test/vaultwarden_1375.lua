@@ -169,12 +169,16 @@ check("POST", "/api/auth-requests", auth_request, true)
 local cipher = {type=1, name="encrypted-name", login={}, encryptedByKeyId=string.rep("a", 32)}
 check("PUT", "/api/ciphers/" .. id, cipher, false)
 check("POST", "/api/ciphers", cipher, false)
--- Vaultwarden 1.37.5 ignores the newer data field; do not silently accept it.
+-- Invalid data is rejected; compatibility mode also rejects valid V2 blobs
+-- when disabled for a server such as 1.37.5 that would discard them.
 cipher.data = "synthetic-opaque-data"
 check("POST", "/api/ciphers", cipher, true)
 check("PUT", "/api/ciphers/" .. id, cipher, true)
 cipher.data = nil
 check("POST", "/api/ciphers", {type=1, data="synthetic-opaque-data"}, true)
+app.compatibility.cipher_v2 = false
+check("POST", "/api/ciphers", {type=1, data='{"format_version":1}'}, true)
+app.compatibility.cipher_v2 = true
 check("PUT", "/api/ciphers/" .. id .. "/share", {cipher=cipher, collectionIds={id}}, false)
 cipher.encryptedByKeyId = ngx.null
 check("PUT", "/api/ciphers/" .. id, cipher, false)

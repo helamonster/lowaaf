@@ -3,11 +3,13 @@
 local mock = require "test.mock_ngx"
 local core = require "waf.core"
 local app = require "waf.apps.vaultwarden"
+local json = require "cjson.safe"
 app.mode = "block"
 app.on_deny = nil
 
 local function check(method, uri, body, denied, query)
-  mock.set_request({method=method, uri=uri, body=body, query=query})
+  mock.set_request({method=method, uri=uri, body=type(body) == "table" and assert(json.encode(body)) or body,
+    headers=type(body) == "table" and {["content-type"]="application/json"} or nil, query=query})
   local ok, err = pcall(core.run, app)
   if not ok and err ~= mock._EXIT then error(err) end
   assert(mock.was_denied() == denied, method .. " " .. uri .. " unexpected WAF result")
@@ -31,5 +33,57 @@ check("GET", details, nil, false, {organizationId=org, includeMemberItems="true"
 check("GET", details, nil, true, {organizationId=org, includeMemberItems="invalid"})
 check("GET", details, nil, true, {includeMemberItems="false"})
 check("GET", details, nil, true, {organizationId=org, unexpected="false"})
+
+local kdf = {kdfType=0, iterations=600000}
+local registration = {
+  email="v2@example.test",
+  masterPasswordAuthentication={kdf=kdf, salt="v2@example.test", masterPasswordAuthenticationHash="hash"},
+  masterPasswordUnlock={kdf=kdf, salt="v2@example.test", masterKeyWrappedUserKey="key", containedKeyId=string.rep("a", 32)},
+  accountKeys={userKeyEncryptedAccountPrivateKey="key", accountPublicKey="public",
+    publicKeyEncryptionKeyPair={wrappedPrivateKey="key", publicKey="public", signedPublicKey="signature"},
+    signatureKeyPair={signatureAlgorithm="ed25519", wrappedSigningKey="key", verifyingKey="public"},
+    securityState={securityState="state", securityVersion=2}},
+}
+for _, path in ipairs({"/identity/accounts/register/finish", "/identity/accounts/register"}) do
+  check("POST", path, registration, false)
+  registration.masterPasswordUnlock.containedKeyId = "invalid"
+  check("POST", path, registration, true)
+  registration.masterPasswordUnlock.containedKeyId = string.rep("a", 32)
+  registration.accountKeys.signatureKeyPair.signatureAlgorithm = "unknown"
+  check("POST", path, registration, true)
+  registration.accountKeys.signatureKeyPair.signatureAlgorithm = "ed25519"
+  registration.accountKeys.securityState.unexpected = true
+  check("POST", path, registration, true)
+  registration.accountKeys.securityState.unexpected = nil
+  registration.accountKeys.signatureKeyPair.verifyingKey = nil
+  check("POST", path, registration, true)
+  registration.accountKeys.signatureKeyPair.verifyingKey = "public"
+end
+
+local cipher_path = "/api/ciphers"
+local blob = '{"format_version":1,"ciphertext":"synthetic"}'
+assert(app.compatibility.cipher_v2 == true, "V2 cipher support must be enabled by default")
+check("POST", cipher_path, {type=1, data=blob}, false)
+app.compatibility.cipher_v2 = false
+check("POST", cipher_path, {type=1, data=blob}, true)
+app.compatibility.cipher_v2 = true
+for _, method in ipairs({"POST", "PUT"}) do
+  local path = method == "POST" and cipher_path or cipher_path .. "/" .. org
+  check(method, path, {type=1, data=blob}, false)
+  check(method, path, {type=1, data=blob, name=ngx.null, login=ngx.null}, false)
+  check(method, path, {type=1, name="legacy", login={}}, false)
+  check(method, path, {type=1, data=blob, name="would-be-discarded"}, true)
+  check(method, path, {type=1, data=blob, login={}}, true)
+  check(method, path, {type=1, data='{"other":1}'}, true)
+  check(method, path, {type=1, data="not JSON"}, true)
+  check(method, path, {type=1, data=12}, true)
+  check(method, path, {type=1, data=string.rep("a", 500001)}, true)
+  check(method, path, {type=1}, true)
+end
+check("PUT", cipher_path .. "/" .. org .. "/share",
+  {cipher={type=1, data=blob}, collectionIds={org}}, false)
+check("PUT", cipher_path .. "/" .. org .. "/share",
+  {cipher={type=1, data=blob, name="discarded"}, collectionIds={org}}, true)
+app.compatibility.cipher_v2 = true
 
 print("Vaultwarden 1.38.0 route checks passed")

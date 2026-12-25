@@ -20,6 +20,11 @@
 
 local T    = require "waf.types"
 local core = require "waf.core"
+local json = require "cjson.safe"
+
+-- V2 ciphers require Vaultwarden 1.38.0 or later: earlier versions can
+-- silently discard the data field of a blob-encrypted cipher.
+local compatibility = { cipher_v2 = true }
 
 -- ---------------------------------------------------------------------------
 -- Bitwarden client User-Agent validators (Vaultwarden-specific)
@@ -162,6 +167,20 @@ local cipher_type_hints = {
 
 local function cipher_type_check(v, path)
   if type(v) ~= "table" then return true end
+  if v.data ~= nil and v.data ~= ngx.null then
+    if not compatibility.cipher_v2 then
+      return false, path .. ": cipher data requires Vaultwarden 1.38.0 compatibility to be enabled"
+    end
+    for _, key in ipairs({"name", "notes", "fields", "passwordHistory", "login", "secureNote", "card", "identity", "sshKey", "bankAccount", "driversLicense", "passport"}) do
+      if v[key] ~= nil and v[key] ~= ngx.null then
+        return false, path .. ": cipher data cannot be combined with legacy field '" .. key .. "'"
+      end
+    end
+    return true
+  end
+  if v.name == nil or v.name == ngx.null then
+    return false, path .. ": legacy cipher requires 'name'"
+  end
   local required = { [1]="login", [2]="secureNote", [3]="card", [4]="identity", [5]="sshKey",
     [6]="bankAccount", [7]="driversLicense", [8]="passport" }
   local sub = required[v.type]
@@ -179,11 +198,20 @@ local function present(v, key)
   return v[key] ~= nil and v[key] ~= ngx.null
 end
 
+local cipher_blob = T.with_check(T.string({ max=500000, not_match="[\\x00-\\x1f]" }), function(v, path)
+  local decoded = json.decode(v)
+  if type(decoded) ~= "table" or decoded.format_version == nil then
+    return false, path .. ": cipher data is not a recognized encrypted blob"
+  end
+  return true
+end)
+
 local cipher_body = T.with_check(T.object({
   type            = T.number({ integer = true, min = 1, max = 8 }),
   -- id is present in share/import contexts (the cipher's existing UUID)
   id              = nu_uuid,
-  name            = enc,
+  name            = T.nullable(enc),
+  data            = T.nullable(cipher_blob),
   notes           = nu_enc,
   favorite        = nu_bool,
   folderId        = nu_uuid_or_empty,
@@ -280,7 +308,7 @@ local cipher_body = T.with_check(T.object({
     expirationDate = nu_enc, nationalIdentificationNumber = nu_enc,
   })),
   archivedDate = T.nullable(T.iso8601()),
-}, { required = { type=true, name=true } }), cipher_type_check, cipher_type_hints, {
+}, { required = { type=true } }), cipher_type_check, cipher_type_hints, {
   -- Coordinated multi-field variants: type + its mandatory sub-object.
   -- Single-field substitution in gen.lua cannot produce these because changing
   -- type alone fails cipher_type_check (sub-object absent).
@@ -520,12 +548,33 @@ end)
 
 local register_unlock_data = T.with_check(T.object({
   kdf = kdf_data, salt = sml, key = enc, masterKeyWrappedUserKey = enc,
+  containedKeyId = T.nullable(T.string({ min=32, max=32, match=[[^[0-9a-f]{32}$]] })),
 }, { required = { kdf=true, salt=true } }), function(v, path)
   if not (present(v, "key") or present(v, "masterKeyWrappedUserKey")) then
     return false, path .. ": unlock key is required"
   end
   return true
 end)
+
+-- Vaultwarden 1.38.0 RegisterData.account_keys (V2 account registration).
+local register_account_keys = T.object({
+  userKeyEncryptedAccountPrivateKey = enc,
+  accountPublicKey = T.string({ max=4096 }),
+  publicKeyEncryptionKeyPair = T.nullable(T.object({
+    wrappedPrivateKey = enc,
+    publicKey = T.string({ max=4096 }),
+    signedPublicKey = T.nullable(T.string({ max=8192 })),
+  }, { required = { wrappedPrivateKey=true, publicKey=true } })),
+  signatureKeyPair = T.nullable(T.object({
+    signatureAlgorithm = T.string({ enum={ ed25519=true, mldsa44=true } }),
+    wrappedSigningKey = enc,
+    verifyingKey = T.string({ max=8192 }),
+  }, { required = { signatureAlgorithm=true, wrappedSigningKey=true, verifyingKey=true } })),
+  securityState = T.nullable(T.object({
+    securityState = T.string({ max=10000 }),
+    securityVersion = T.number({ integer=true, min=0, max=2147483647 }),
+  }, { required = { securityState=true, securityVersion=true } })),
+}, { required = { userKeyEncryptedAccountPrivateKey=true, accountPublicKey=true } })
 
 local function register_compat_check(v, path)
   local auth = present(v, "masterPasswordAuthentication") or present(v, "MasterPasswordAuthentication")
@@ -548,6 +597,7 @@ local register_body = T.with_check(T.object({
   kdfParallelism = nu_kdf_parallelism, parallelism = nu_kdf_parallelism,
   key = nu_enc, userSymmetricKey = nu_enc,
   keys = keys_data, userAsymmetricKeys = keys_data,
+  accountKeys = T.nullable(register_account_keys),
   masterPasswordHash = med, master_password_hash = med, masterPasswordHint = nu_sml,
   masterPasswordAuthentication = T.nullable(register_auth_data),
   MasterPasswordAuthentication = T.nullable(register_auth_data),
@@ -758,6 +808,7 @@ local vw_send_access_header = T.bearer_jwt({
 -- ---------------------------------------------------------------------------
 return {
   name    = "vaultwarden",
+  compatibility = compatibility, -- cipher_v2 requires Vaultwarden 1.38.0+
   mode = "block",   -- flip to "block" after validating against real traffic
   verbose = 0,
   -- Global kill-switch for every opts.required check in this app's schemas
