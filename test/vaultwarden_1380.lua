@@ -109,6 +109,57 @@ check("PUT", cipher_path .. "/" .. org .. "/share",
   {cipher={type=1, data=blob}, collectionIds={org}}, false)
 check("PUT", cipher_path .. "/" .. org .. "/share",
   {cipher={type=1, data=blob, name="discarded"}, collectionIds={org}}, true)
+check("PUT", cipher_path .. "/" .. org,
+  {type=1, data=blob, fields={}, passwordHistory={}}, false)
+check("PUT", cipher_path .. "/" .. org,
+  {type=1, data=blob, fields={{name="would-be-discarded"}}}, true)
+check("PUT", cipher_path .. "/" .. org,
+  {type=1, data=blob, passwordHistory={{password="x", lastUsedDate="2026-12-25T00:00:00Z"}}}, true)
 app.compatibility.cipher_v2 = true
+
+local rotation = {
+  oldUserKeyId=string.rep("a",32), newUserKeyId=string.rep("b",32),
+  wrappedAccountCryptographicState={
+    publicKeyEncryptionKeyPair={wrappedPrivateKey="key", publicKey="public", signedPublicKey="signature"},
+    signatureKeyPair={signatureAlgorithm="ed25519", wrappedSigningKey="key", verifyingKey="public"},
+    securityState={securityState="state", securityVersion=2},
+  },
+  unlockData={emergencyAccessUnlockData={}, organizationAccountRecoveryUnlockData={},
+    passkeyUnlockData={}, deviceKeyUnlockData={}},
+  accountData={ciphers={{type=1, id=org, data=blob, fields={}, passwordHistory={}}}, folders={}, sends={}},
+  unlockMethodData={unlockMethod=1, masterPasswordUnlockData={salt="v2@example.test", kdf=kdf,
+    masterKeyWrappedUserKey="key", containedKeyId=string.rep("b",32)}},
+}
+local rotate_path = "/api/accounts/key-management/rotate-user-keys"
+check("POST", rotate_path, rotation, false)
+rotation.unlockData.deviceKeyUnlockData={{deviceId=org, encryptedUserKey="key", encryptedPublicKey="key"}}
+rotation.unlockData.passkeyUnlockData={{id=org, encryptedUserKey="key", encryptedPublicKey="key"}}
+check("POST", rotate_path, rotation, false)
+rotation.unlockData.deviceKeyUnlockData[1].deviceId="invalid"
+check("POST", rotate_path, rotation, true)
+rotation.unlockData.deviceKeyUnlockData[1].deviceId=org
+rotation.wrappedAccountCryptographicState.signatureKeyPair.signatureAlgorithm="invalid"
+check("POST", rotate_path, rotation, true)
+rotation.wrappedAccountCryptographicState.signatureKeyPair.signatureAlgorithm="ed25519"
+rotation.accountData.unexpected=true
+check("POST", rotate_path, rotation, true)
+check("GET", rotate_path, nil, true)
+
+local password_rotation = {
+  oldMasterKeyAuthenticationHash="hash", oldUserKeyId=string.rep("a",32), newUserKeyId=string.rep("b",32),
+  accountUnlockData={
+    masterPasswordUnlockData={kdfType=0, kdfIterations=600000, email="v2@example.test",
+      masterKeyAuthenticationHash="hash", masterKeyEncryptedUserKey="key",
+      masterPasswordSalt="v2@example.test", containedKeyId=string.rep("b",32)},
+    emergencyAccessUnlockData={}, organizationAccountRecoveryUnlockData={},
+    passkeyUnlockData={}, deviceKeyUnlockData={},
+  },
+  accountKeys=registration.accountKeys,
+  accountData={ciphers={{type=1, id=org, data=blob, fields={}, passwordHistory={}}}, folders={}, sends={}},
+}
+local password_rotate_path = "/api/accounts/key-management/rotate-user-account-keys"
+check("POST", password_rotate_path, password_rotation, false)
+password_rotation.accountUnlockData.masterPasswordUnlockData.containedKeyId="bad"
+check("POST", password_rotate_path, password_rotation, true)
 
 print("Vaultwarden 1.38.0 route checks passed")

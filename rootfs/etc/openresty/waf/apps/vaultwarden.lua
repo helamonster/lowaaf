@@ -173,7 +173,13 @@ local function cipher_type_check(v, path)
     end
     for _, key in ipairs({"name", "notes", "fields", "passwordHistory", "login", "secureNote", "card", "identity", "sshKey", "bankAccount", "driversLicense", "passport"}) do
       if v[key] ~= nil and v[key] ~= ngx.null then
-        return false, path .. ": cipher data cannot be combined with legacy field '" .. key .. "'"
+        -- During rotation the web client sends empty legacy arrays alongside
+        -- the V2 blob. The backend discards them, but they contain no data.
+        local empty_legacy_array = (key == "fields" or key == "passwordHistory")
+          and type(v[key]) == "table" and next(v[key]) == nil
+        if not empty_legacy_array then
+          return false, path .. ": cipher data cannot be combined with legacy field '" .. key .. "'"
+        end
       end
     end
     return true
@@ -590,24 +596,27 @@ local register_unlock_data = T.with_check(T.object({
   return true
 end)
 
--- Vaultwarden 1.38.0 RegisterData.account_keys (V2 account registration).
-local register_account_keys = T.object({
-  userKeyEncryptedAccountPrivateKey = enc,
-  accountPublicKey = T.string({ max=4096 }),
-  publicKeyEncryptionKeyPair = T.nullable(T.object({
+-- Vaultwarden 1.38.0 account key models, shared by registration and rotation.
+local rotation_public_key_pair = T.object({
     wrappedPrivateKey = enc,
     publicKey = T.string({ max=4096 }),
     signedPublicKey = T.nullable(T.string({ max=8192 })),
-  }, { required = { wrappedPrivateKey=true, publicKey=true } })),
-  signatureKeyPair = T.nullable(T.object({
+}, { required = { wrappedPrivateKey=true, publicKey=true } })
+local rotation_signature_key_pair = T.object({
     signatureAlgorithm = T.string({ enum={ ed25519=true, mldsa44=true } }),
     wrappedSigningKey = enc,
     verifyingKey = T.string({ max=8192 }),
-  }, { required = { signatureAlgorithm=true, wrappedSigningKey=true, verifyingKey=true } })),
-  securityState = T.nullable(T.object({
+}, { required = { signatureAlgorithm=true, wrappedSigningKey=true, verifyingKey=true } })
+local rotation_security_state = T.object({
     securityState = T.string({ max=10000 }),
     securityVersion = T.number({ integer=true, min=0, max=2147483647 }),
-  }, { required = { securityState=true, securityVersion=true } })),
+}, { required = { securityState=true, securityVersion=true } })
+local register_account_keys = T.object({
+  userKeyEncryptedAccountPrivateKey = enc,
+  accountPublicKey = T.string({ max=4096 }),
+  publicKeyEncryptionKeyPair = T.nullable(rotation_public_key_pair),
+  signatureKeyPair = T.nullable(rotation_signature_key_pair),
+  securityState = T.nullable(rotation_security_state),
 }, { required = { userKeyEncryptedAccountPrivateKey=true, accountPublicKey=true } })
 
 local function register_compat_check(v, path)
@@ -1468,29 +1477,57 @@ return {
     -- ---------------------------------------------------------------------------
     -- Key rotation (heavyweight — re-encrypts all vault data)
     -- ---------------------------------------------------------------------------
-    -- Account key rotation: replaces all ciphers/folders/sends with re-encrypted versions.
-    -- Schema covers both the Vaultwarden 1.36.0 fields and the newer client fields that
-    -- the server silently ignores (passkeyUnlockData, deviceKeyUnlockData, publicKeyEncryptionKeyPair,
-    -- signatureKeyPair, securityState). T.object rejects unknown keys, so we must include them.
+    { name = "rotate user keys", method = "POST", path = [[^/api/accounts/key-management/rotate-user-keys$]],
+      content_type = "application/json", max_body = 10 * 1024 * 1024,
+      json = T.object({
+        oldUserKeyId = T.nullable(T.string({ min=32, max=32, match=[[^[0-9a-f]{32}$]] })),
+        newUserKeyId = T.nullable(T.string({ min=32, max=32, match=[[^[0-9a-f]{32}$]] })),
+        wrappedAccountCryptographicState = T.object({
+          publicKeyEncryptionKeyPair = rotation_public_key_pair,
+          signatureKeyPair = rotation_signature_key_pair,
+          securityState = rotation_security_state,
+        }, { required={ publicKeyEncryptionKeyPair=true, signatureKeyPair=true, securityState=true } }),
+        unlockData = T.object({
+          emergencyAccessUnlockData = T.array(T.object({
+            id=T.uuid(), keyEncrypted=nu_enc, waitTimeDays=T.nullable(T.number({ integer=true, min=1, max=32767 })),
+          }, { required={id=true} }), {max=200}),
+          organizationAccountRecoveryUnlockData = T.array(T.object({
+            organizationId=T.uuid(), resetPasswordKey=nu_enc,
+          }, { required={organizationId=true} }), {max=200}),
+          passkeyUnlockData = T.array(T.object({
+            id=T.uuid(), encryptedUserKey=nu_enc, encryptedPublicKey=nu_enc,
+          }, { required={id=true} }), {max=50}),
+          deviceKeyUnlockData = T.array(T.object({
+            deviceId=T.uuid(), encryptedUserKey=enc, encryptedPublicKey=enc,
+          }, { required={deviceId=true, encryptedUserKey=true, encryptedPublicKey=true} }), {max=50}),
+          v2UpgradeToken = T.nullable(T.object({wrappedUserKey1=enc, wrappedUserKey2=enc},
+            {required={wrappedUserKey1=true, wrappedUserKey2=true}})),
+        }, {required={emergencyAccessUnlockData=true, organizationAccountRecoveryUnlockData=true,
+          passkeyUnlockData=true, deviceKeyUnlockData=true}}),
+        accountData = T.object({
+          ciphers=T.array(cipher_body, {max=5000}),
+          folders=T.array(T.nullable(T.object({id=nu_uuid, name=enc}, {required={name=true}})), {max=1000}),
+          sends=T.array(send_body, {max=5000}),
+        }, {required={ciphers=true, folders=true, sends=true}}),
+        unlockMethodData = T.object({
+          unlockMethod=T.number({integer=true, min=0, max=2}),
+          masterPasswordUnlockData=T.nullable(password_unlock_data),
+          keyConnectorKeyWrappedUserKey=nu_enc,
+        }, {required={unlockMethod=true}}),
+      }, {required={wrappedAccountCryptographicState=true, unlockData=true, accountData=true, unlockMethodData=true}}) },
+    -- Password change with rotation, including 1.38.0 key IDs and unlock data.
     { name = "rotate-keys", method = "POST", path = [[^/api/accounts/key-management/rotate-user-account-keys$]],
       content_type = "application/json",
       -- Same max_body bump as "ciphers import" above, same reason - this
       -- route's accountData.ciphers carries the same 5000-max cipher_body array.
       max_body = 10 * 1024 * 1024,
-      -- KeyData's 4 top-level fields are all non-Option/required, as are
-      -- MasterPasswordUnlockData's kdfType/kdfIterations/email/
-      -- masterKeyAuthenticationHash/masterKeyEncryptedUserKey (no
-      -- masterPasswordHint field exists on it at all - kept defensively),
-      -- UpdateEmergencyAccessData's id/keyEncrypted, UpdateResetPasswordData's
-      -- organizationId/resetPasswordKey (its ONLY 2 real fields -
-      -- masterPasswordHash/otp/authRequestAccessCode below don't exist on it
-      -- at all, kept defensively), RotateAccountKeys' both fields, and
-      -- RotateAccountData's ciphers/folders/sends. None of that required-ness
-      -- was previously enforced - a real gap, found via a full field-by-
-      -- field re-audit against current source.
+      -- Required fields preserve the older policy; Vaultwarden 1.38.0 also
+      -- accepts optional recovery keys, key IDs and V2 upgrade data.
       json = T.object({
         -- Hash of the current master key used to authenticate the rotation
-        oldMasterKeyAuthenticationHash = sml,
+        oldMasterKeyAuthenticationHash = T.string({ max=300, not_match="[\\x00-\\x1f]" }),
+        oldUserKeyId = T.nullable(T.string({ min=32, max=32, match=[[^[0-9a-f]{32}$]] })),
+        newUserKeyId = T.nullable(T.string({ min=32, max=32, match=[[^[0-9a-f]{32}$]] })),
 
         accountUnlockData = T.object({
           masterPasswordUnlockData = T.object({
@@ -1499,41 +1536,46 @@ return {
             kdfMemory                   = nu_kdf_memory,
             kdfParallelism              = nu_kdf_parallelism,
             email                       = T.email(),
-            masterKeyAuthenticationHash = sml,
+            masterKeyAuthenticationHash = T.string({ max=300, not_match="[\\x00-\\x1f]" }),
             masterKeyEncryptedUserKey   = enc,
-            masterPasswordHint          = T.nullable(sml),  -- client sends; server 1.36.0 ignores
+            masterPasswordHint          = T.nullable(sml),
+            masterPasswordSalt          = nu_sml,
+            containedKeyId              = T.nullable(T.string({ min=32, max=32, match=[[^[0-9a-f]{32}$]] })),
           }, { required = { kdfType=true, kdfIterations=true, email=true,
                              masterKeyAuthenticationHash=true, masterKeyEncryptedUserKey=true } }),
           emergencyAccessUnlockData = T.array(T.object({
             id           = T.uuid(),
             type         = T.number({ integer=true, min=0, max=1 }),
-            waitTimeDays = T.number({ integer=true, min=1, max=90 }),
-            keyEncrypted = enc,
-          }, { required = { id=true, keyEncrypted=true } }), { max=200 }),
+            waitTimeDays = T.number({ integer=true, min=1, max=32767 }),
+            keyEncrypted = nu_enc,
+          }, { required = { id=true } }), { max=200 }),
           organizationAccountRecoveryUnlockData = T.array(T.object({
             organizationId        = T.uuid(),
-            resetPasswordKey      = enc,
+            resetPasswordKey      = nu_enc,
             masterPasswordHash    = T.nullable(med),
             otp                   = T.nullable(T.string({ max=16 })),
             authRequestAccessCode = T.nullable(T.string({ max=128 })),
-          }, { required = { organizationId=true, resetPasswordKey=true } }), { max=200 }),
-          -- Newer fields the client sends; Vaultwarden 1.36.0 ignores both
+          }, { required = { organizationId=true } }), { max=200 }),
+          -- Accepted by 1.38.0; older servers ignored these fields.
           passkeyUnlockData = T.nullable(T.array(T.object({
             id                 = T.string({ max=512 }),
             encryptedPublicKey = enc,
             encryptedUserKey   = enc,
           }), { max=50 })),
           deviceKeyUnlockData = T.nullable(T.array(T.object({
+            deviceId           = nu_uuid,
             encryptedPublicKey = nu_enc,
             encryptedUserKey   = nu_enc,
           }), { max=50 })),
+          v2UpgradeToken = T.nullable(T.object({ wrappedUserKey1=enc, wrappedUserKey2=enc },
+            { required={ wrappedUserKey1=true, wrappedUserKey2=true } })),
         }, { required = { masterPasswordUnlockData=true, emergencyAccessUnlockData=true,
                            organizationAccountRecoveryUnlockData=true } }),
 
         accountKeys = T.object({
           userKeyEncryptedAccountPrivateKey = enc,
           accountPublicKey                  = T.string({ max=4096 }),
-          -- Newer key-pair fields; Vaultwarden 1.36.0 ignores all three
+          -- Accepted by 1.38.0; older servers ignored these fields.
           publicKeyEncryptionKeyPair = T.nullable(T.object({
             wrappedPrivateKey = enc,
             publicKey         = T.string({ max=4096 }),
@@ -1542,11 +1584,11 @@ return {
           signatureKeyPair = T.nullable(T.object({
             signatureAlgorithm = T.string({ max=64 }),
             wrappedSigningKey  = enc,
-            verifyingKey       = T.string({ max=512 }),
+            verifyingKey       = T.string({ max=8192 }),
           })),
           securityState = T.nullable(T.object({
-            securityState   = T.string({ max=8192 }),
-            securityVersion = T.number({ integer=true, min=0, max=9999 }),
+            securityState   = T.string({ max=10000 }),
+            securityVersion = T.number({ integer=true, min=0, max=2147483647 }),
           })),
         }, { required = { userKeyEncryptedAccountPrivateKey=true, accountPublicKey=true } }),
 

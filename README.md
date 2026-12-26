@@ -336,7 +336,7 @@ The Docker stack exposes six ports:
 
 | Application | Status | Notes |
 |---|---|---|
-| [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `block` mode | 304 routes; compatibility with Vaultwarden 1.38.0 needs review |
+| [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `block` mode | 305 routes; compatibility with Vaultwarden 1.38.0 needs review |
 | [MediaWiki](https://www.mediawiki.org) | `block` mode | 204 routes; index.php / api.php / load.php, mostly generated from a live `action=paraminfo` introspection dump |
 | [Jellyfin](https://github.com/jellyfin/jellyfin) | `block` mode | 366 routes; library, playback, session, admin schemas |
 | [Gitea](https://gitea.com) | `log` mode | 1,249 routes covering the REST API, web UI, and git smart-HTTP/LFS; requires real-traffic validation |
