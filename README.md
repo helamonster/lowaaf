@@ -282,6 +282,8 @@ VW_TEST_TOKEN_FILE=/path/to/test-access-token python3 test/vaultwarden_websocket
 
 The first command checks the anonymous hub on the HTTPS and HTTP test listeners. The second also checks the authenticated hub using a Vaultwarden access token read from a local file; use a disposable test account and protect the file as a credential. The test accepts the local stack's self-signed certificate. It checks HTTP upgrades, not SignalR messages, notification delivery, or mobile push.
 
+`python3 test/vaultwarden_device_keys_http.py` exercises trusted-device key updates and trust removal against the local stack. It creates a disposable account and uses synthetic key strings; it does not test an SSO client or cryptographic interoperability. The account remains in the test database.
+
 The Vaultwarden policy targets 1.38.0 and enables support for the newer cipher `data` format by default. Vaultwarden 1.37.5 does not preserve this field and can discard its contents; do not use the enabled V2 policy with that version. On 1.38.0, the bundled web vault registered a V2 account, created and updated a login item, and decrypted it after logout and sync through LOWAAF in block mode. The [Android 2026.12.0 audit notes](notes/apps/vaultwarden/android-2026.12.0-audit.md) describe the 1.37.5 findings; the [initial 1.38.0 review](notes/apps/vaultwarden/1.38.0-compatibility-review.md) lists remaining work.
 
 The runner temporarily forces block mode in the container for the duration of the test (by touching `/tmp/waf-block-mode`) and restores it on exit. A small number of offline cases are skipped in online mode where HTTP semantics differ — for example, nginx strips null bytes from headers before the WAF sees them, and URL-encoding collapses type mismatches to strings.
@@ -336,7 +338,7 @@ The Docker stack exposes six ports:
 
 | Application | Status | Notes |
 |---|---|---|
-| [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `block` mode | 305 routes; compatibility with Vaultwarden 1.38.0 needs review |
+| [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `block` mode | 308 routes; compatibility with Vaultwarden 1.38.0 needs review |
 | [MediaWiki](https://www.mediawiki.org) | `block` mode | 204 routes; index.php / api.php / load.php, mostly generated from a live `action=paraminfo` introspection dump |
 | [Jellyfin](https://github.com/jellyfin/jellyfin) | `block` mode | 366 routes; library, playback, session, admin schemas |
 | [Gitea](https://gitea.com) | `log` mode | 1,249 routes covering the REST API, web UI, and git smart-HTTP/LFS; requires real-traffic validation |

@@ -369,6 +369,25 @@ local asym_keys_schema = { encryptedPrivateKey = enc, publicKey = T.string({ max
 local asym_keys_body   = T.object(asym_keys_schema, { required = { encryptedPrivateKey=true, publicKey=true } })
 local keys_data        = T.nullable(asym_keys_body)
 
+-- Vaultwarden accepts either spelling for each trusted-device key. Serde
+-- rejects requests that send both spellings of the same field.
+local device_keys_body = T.with_check(T.object({
+  encryptedUserKey=enc, EncryptedUserKey=enc,
+  encryptedPublicKey=enc, EncryptedPublicKey=enc,
+  encryptedPrivateKey=enc, EncryptedPrivateKey=enc,
+}), function(v, path)
+  for _, pair in ipairs({
+    {"encryptedUserKey", "EncryptedUserKey"},
+    {"encryptedPublicKey", "EncryptedPublicKey"},
+    {"encryptedPrivateKey", "EncryptedPrivateKey"},
+  }) do
+    if not (present(v, pair[1]) or present(v, pair[2])) then
+      return false, path .. ": missing '" .. pair[1] .. "'"
+    end
+  end
+  return true
+end)
+
 -- KDFData permits aliases for its required type and iteration count. Shared
 -- by nested KDF data and legacy flattened registration/set-password bodies.
 local function kdf_alias_check(v, path)
@@ -1771,6 +1790,12 @@ return {
     { name = "device by-id",       method = "GET",    path = "^/api/devices/identifier/" .. U .. "$",     no_body = true },
     { name = "device knowndevice", method = "GET",    path = [[^/api/devices/knowndevice$]],              no_body = true },
     { name = "device delete",      method = "DELETE", path = "^/api/devices/" .. U .. "$",                no_body = true },
+    { name = "device update keys", method = "PUT", path = "^/api/devices/" .. U .. "/keys$",
+      content_type = "application/json", json = device_keys_body },
+    { name = "device lost trust", method = "POST", path = [[^/api/devices/lost-trust$]], no_body = true },
+    { name = "devices untrust", method = "POST", path = [[^/api/devices/untrust$]],
+      content_type = "application/json",
+      json = T.object({ devices=T.array(T.uuid(), {max=200}) }, {required={devices=true}}) },
     -- Device push token: register or update the push notification token for a device
     -- PushToken.pushToken is required (a real gap).
     { name = "device push-token",  methods = { "POST", "PUT" }, path = "^/api/devices/identifier/" .. U .. "/token$",

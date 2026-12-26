@@ -26,6 +26,22 @@ for _, uri in ipairs({
 end
 
 local org = "12345678-1234-4234-8234-123456789abc"
+local device_keys_path = "/api/devices/" .. org .. "/keys"
+local device_keys = {encryptedUserKey="user", encryptedPublicKey="public", encryptedPrivateKey="private"}
+check("PUT", device_keys_path, device_keys, false)
+check("PUT", device_keys_path, {EncryptedUserKey="user", EncryptedPublicKey="public", EncryptedPrivateKey="private"}, false)
+check("PUT", device_keys_path, {encryptedUserKey="user", EncryptedPublicKey="public", encryptedPrivateKey="private"}, false)
+check("PUT", device_keys_path, {encryptedUserKey="user", encryptedPublicKey="public"}, true)
+check("PUT", device_keys_path, {encryptedUserKey="user", encryptedPublicKey=12, encryptedPrivateKey="private"}, true)
+check("PUT", device_keys_path, {encryptedUserKey="user", encryptedPublicKey="public", encryptedPrivateKey="private", unexpected=true}, true)
+check("POST", device_keys_path, device_keys, true)
+check("PUT", "/api/devices/not-a-uuid/keys", device_keys, true)
+check("POST", "/api/devices/lost-trust", nil, false)
+check("POST", "/api/devices/lost-trust", "unexpected", true)
+check("POST", "/api/devices/untrust", {devices={org}}, false)
+check("POST", "/api/devices/untrust", {devices={"invalid"}}, true)
+check("POST", "/api/devices/untrust", {}, true)
+check("GET", "/api/devices/untrust", nil, true)
 for _, uri in ipairs({"/api/webauthn/attestation-options", "/api/webauthn/assertion-options",
   "/api/webauthn/" .. org .. "/delete"}) do
   check("POST", uri, {masterPasswordHash="hash"}, false)
