@@ -478,6 +478,40 @@ local password_or_otp = T.object({
   otp                = T.nullable(T.string({ max=16 })),
 })
 
+-- Passkey-login routes use PasswordOrOtpData. The web client can also send
+-- authRequestAccessCode, which Vaultwarden currently ignores.
+local passkey_verification = T.object({
+  masterPasswordHash = T.nullable(med), MasterPasswordHash = T.nullable(med),
+  otp = T.nullable(T.string({ max=16 })),
+  authRequestAccessCode = T.nullable(T.string({ max=128 })),
+})
+
+local passkey_attestation_response = T.with_check(T.object({
+  attestationObject = T.string({ max=65536 }), AttestationObject = T.string({ max=65536 }),
+  clientDataJson = T.string({ max=65536 }), clientDataJSON = T.string({ max=65536 }),
+  transports = T.nullable(T.array(T.string({ max=32, match=[[^[a-z0-9-]+$]] }), { max=16 })),
+}), function(v, path)
+  if not (present(v, "attestationObject") or present(v, "AttestationObject")) then return false, path .. ": attestation object is required" end
+  if not (present(v, "clientDataJson") or present(v, "clientDataJSON")) then return false, path .. ": client data is required" end
+  return true
+end)
+local passkey_attestation = T.object({
+  id=T.string({ max=512 }), rawId=T.string({ max=512 }), type=T.string({ enum={["public-key"]=true} }),
+  response=passkey_attestation_response, extensions=T.nullable(T.object({})),
+}, { required={ id=true, rawId=true, type=true, response=true } })
+local passkey_assertion_response = T.with_check(T.object({
+  authenticatorData=T.string({ max=65536 }), signature=T.string({ max=65536 }),
+  clientDataJson=T.string({ max=65536 }), clientDataJSON=T.string({ max=65536 }),
+  userHandle=T.nullable(T.string({ max=4096 })),
+}, { required={ authenticatorData=true, signature=true } }), function(v, path)
+  if not (present(v, "clientDataJson") or present(v, "clientDataJSON")) then return false, path .. ": client data is required" end
+  return true
+end)
+local passkey_assertion = T.object({
+  id=T.string({ max=512 }), rawId=T.string({ max=512 }), type=T.string({ enum={["public-key"]=true} }),
+  response=passkey_assertion_response, extensions=T.nullable(T.object({})),
+}, { required={ id=true, rawId=true, type=true, response=true } })
+
 -- ---------------------------------------------------------------------------
 -- KDF parameters — nested inside ChangeKdfData (used by kdf-change via kdf = kdf_data).
 -- Primary wire names are camelCase; kdf/kdfIterations also carry
@@ -924,19 +958,10 @@ return {
         { "two_factor_provider", "twofactorprovider" }, { "two_factor_token", "twofactortoken" },
         { "two_factor_remember", "twofactorremember" }, { "authrequest" },
         { "code" }, { "code_verifier" }, { "send_id" }, { "password_hash_b64" },
+        { "device_response", "deviceresponse" },
       },
       form = T.object({
-        -- "webauthn" is sent by newer official Bitwarden clients (bitwarden/
-        -- clients' WebAuthnLoginTokenRequest) but ConnectData's own grant_type
-        -- match in identity.rs only recognizes refresh_token/password/
-        -- client_credentials/authorization_code/send_access - other values (including
-        -- "webauthn") falls through to that match's `t => err!("Invalid
-        -- type", t)` arm. Vaultwarden doesn't support primary webauthn login
-        -- (only as a 2FA step within the password grant - see "webauthn
-        -- stub"'s comment elsewhere in this file), so this always 400s
-        -- app-side - accepted here anyway so that failure is a real app
-        -- error a client can see, not an indistinguishable WAF block (same
-        -- posture as this project's other intentionally-dead routes).
+        -- Vaultwarden 1.38.0 implements primary WebAuthn passkey login.
         grant_type        = T.string({ enum = { password = true, refresh_token = true, client_credentials = true, authorization_code = true, webauthn = true, send_access = true } }),
         username          = T.nullable(T.email()),
         password          = T.nullable(med),
@@ -981,8 +1006,7 @@ return {
         -- official-client feature; same "unrecognized-but-tolerated form
         -- field" reasoning as redirect_uri above).
         newDeviceOtp      = T.nullable(T.string({ max=16 })),
-        -- WebAuthnLoginTokenRequest's own fields - see the grant_type comment
-        -- above for why these are accepted despite always failing app-side.
+        -- WebAuthnLoginTokenRequest's state token and serialized assertion.
         -- Rocket's `form` data limit isn't overridden in main.rs (only
         -- json/data-form/file are), so it falls back to Rocket's own default
         -- (well under 64KB for the whole decoded form body) - confirmed live
@@ -990,6 +1014,7 @@ return {
         -- reaching the app, i.e. a real body-size ceiling, not a WAF bug).
         token             = T.nullable(T.string({ max=4096, not_match = "[\\x00-\\x1f]" })),
         deviceResponse    = T.nullable(T.string({ max=8192, not_match = "[\\x00-\\x1f]" })),
+        device_response   = T.nullable(T.string({ max=8192, not_match = "[\\x00-\\x1f]" })),
       }, { required = { grant_type=true } }),
     },
 
@@ -1715,14 +1740,24 @@ return {
 
     -- WEBAUTHN --------------------------------------------------------------
 
-    -- 2FA WebAuthn credential management routes are under /api/two-factor/webauthn.
-    -- /api/webauthn (bare) is a *separate*, real, distinct route
-    -- (api/core/mod.rs: get_api_webauthn) - a stub that always returns an
-    -- empty list "to prevent a 404 error, which also causes key-rotation
-    -- issues" per its own source comment - a real gap, found via the same
-    -- static cross-reference as "public org import" above (this file's
-    -- previous comment here asserted it doesn't exist; it does).
-    { name = "webauthn stub", method = "GET", path = [[^/api/webauthn$]], no_body = true },
+    -- Primary-login passkeys are separate from /api/two-factor/webauthn.
+    { name = "passkey list", method = "GET", path = [[^/api/webauthn$]], no_body = true },
+    { name = "passkey attestation options", method = "POST", path = [[^/api/webauthn/attestation-options$]],
+      content_type = "application/json", json = passkey_verification },
+    { name = "passkey assertion options", method = "POST", path = [[^/api/webauthn/assertion-options$]],
+      content_type = "application/json", json = passkey_verification },
+    { name = "passkey create", method = "POST", path = [[^/api/webauthn$]], content_type = "application/json",
+      json = T.object({ deviceResponse=passkey_attestation, name=T.string({ max=50 }), token=T.string({ max=16384 }),
+        supportsPrf=T.boolean(), encryptedUserKey=T.nullable(T.string({ max=2000 })),
+        encryptedPublicKey=T.nullable(T.string({ max=2000 })), encryptedPrivateKey=T.nullable(T.string({ max=2000 }))
+      }, { required={deviceResponse=true,name=true,token=true,supportsPrf=true} }) },
+    { name = "passkey update", method = "PUT", path = [[^/api/webauthn$]], content_type = "application/json",
+      json = T.object({ deviceResponse=passkey_assertion, token=T.string({ max=16384 }),
+        encryptedUserKey=T.string({ max=2000 }), encryptedPublicKey=T.string({ max=2000 }),
+        encryptedPrivateKey=T.string({ max=2000 })
+      }, { required={deviceResponse=true,token=true,encryptedUserKey=true,encryptedPublicKey=true,encryptedPrivateKey=true} }) },
+    { name = "passkey delete", method = "POST", path = "^/api/webauthn/" .. U .. "/delete$",
+      content_type = "application/json", json = passkey_verification },
     { name = "webauthn list",   method = "GET",    path = [[^/api/two-factor/webauthn$]], no_body = true },
     -- AuthenticatorAttestationResponseRawCopy: attestation_object carries
     -- #[serde(rename = "AttestationObject", alias = "attestationObject")] -

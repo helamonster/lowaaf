@@ -26,6 +26,31 @@ for _, uri in ipairs({
 end
 
 local org = "12345678-1234-4234-8234-123456789abc"
+for _, uri in ipairs({"/api/webauthn/attestation-options", "/api/webauthn/assertion-options",
+  "/api/webauthn/" .. org .. "/delete"}) do
+  check("POST", uri, {masterPasswordHash="hash"}, false)
+  check("POST", uri, {otp="123456"}, false)
+  check("POST", uri, {unexpected=true}, true)
+  check("GET", uri, nil, true)
+end
+local create_passkey = {name="test", token="token", supportsPrf=false, deviceResponse={
+  id="id", rawId="aWQ", type="public-key", extensions={},
+  response={attestationObject="blob", clientDataJson="data"}}}
+check("POST", "/api/webauthn", create_passkey, false)
+create_passkey.deviceResponse.response.attestationObject = nil
+check("POST", "/api/webauthn", create_passkey, true)
+create_passkey.deviceResponse.response.AttestationObject = "blob"
+check("POST", "/api/webauthn", create_passkey, false)
+create_passkey.deviceResponse.extensions = {unexpected=true}
+check("POST", "/api/webauthn", create_passkey, true)
+local update_passkey = {token="token", encryptedUserKey="key", encryptedPublicKey="key", encryptedPrivateKey="key",
+  deviceResponse={id="id", rawId="aWQ", type="public-key", extensions={},
+    response={authenticatorData="data", signature="sig", clientDataJSON="data", userHandle="handle"}}}
+check("PUT", "/api/webauthn", update_passkey, false)
+update_passkey.deviceResponse.response.signature = nil
+check("PUT", "/api/webauthn", update_passkey, true)
+check("DELETE", "/api/webauthn/" .. org .. "/delete", nil, true)
+check("POST", "/api/webauthn/not-a-uuid/delete", {}, true)
 local details = "/api/ciphers/organization-details"
 check("GET", details, nil, false, {organizationId=org})
 check("GET", details, nil, false, {organizationId=org, includeMemberItems="false"})
