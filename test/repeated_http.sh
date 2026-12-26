@@ -21,6 +21,7 @@ http {
   access_log off;
   lua_package_path "$repo_dir/rootfs/etc/openresty/?.lua;$repo_dir/?.lua;;";
   client_max_body_size 1m;
+  client_body_buffer_size 1k;
   server {
     listen 127.0.0.1:$port;
     location / {
@@ -32,6 +33,13 @@ http {
           app = { name="repeat-log-test", mode="log", routes={{
             name="log reject", method="GET", path="^/log-reject$",
             repeated_query="reject", query=T.object({ tag=T.string() }), no_body=true,
+          }} }
+        elseif ngx.var.uri == "/optional-json" then
+          local T = require "waf.types"
+          app = { name="optional-body-test", mode="block", routes={{
+            name="optional JSON", method="POST", path="^/optional-json$",
+            optional_body=true, content_type="application/json",
+            json=T.object({value=T.string({max=20000})}, {required={value=true}}),
           }} }
         elseif ngx.var.uri == "/api/sync" or ngx.var.uri == "/identity/connect/token" then
           app = require "waf.apps.vaultwarden"
@@ -72,6 +80,14 @@ check() {
   fi
   count=$((count + 1))
 }
+check 200 'optional JSON empty body' -X POST "$base/optional-json"
+check 200 'optional JSON valid body' -H 'Content-Type: application/json' --data-raw '{"value":"ok"}' "$base/optional-json"
+check 403 'optional JSON invalid body' -H 'Content-Type: application/json' --data-raw '{"unexpected":1}' "$base/optional-json"
+check 403 'optional JSON chunked invalid body' -H 'Content-Type: application/json' -H 'Transfer-Encoding: chunked' --data-binary '{"unexpected":1}' "$base/optional-json"
+python3 -c 'import json,sys; print(json.dumps({"value":"a"*16000}))' > "$test_dir/large.json"
+check 200 'optional JSON file-backed body' -H 'Content-Type: application/json' --data-binary "@$test_dir/large.json" "$base/optional-json"
+python3 -c 'import json,sys; print(json.dumps({"unexpected":"a"*16000}))' > "$test_dir/large-invalid.json"
+check 403 'optional JSON invalid file-backed body' -H 'Content-Type: application/json' --data-binary "@$test_dir/large-invalid.json" "$base/optional-json"
 check 200 'legacy first-value behavior' "$base/legacy?tag=a&tag=c"
 check 403 'legacy repeated bare flag stays unchanged' "$base/legacy?tag&tag=a"
 check 200 'application default observes without blocking' "$base/default-observe?tag=a&tag=b"
@@ -144,4 +160,4 @@ rg -q 'query parsing truncated \(observe\)' "$test_dir/error.log"
 rg -q 'form parsing failed \(truncated\)' "$test_dir/error.log"
 rg -q "allowed query 'tag' = 'a'" "$test_dir/error.log"
 rg -q "allowed query 'tag' = 'b'" "$test_dir/error.log"
-printf 'Repeated parameter HTTP checks: %s passed\n' "$count"
+printf 'Repeated parameter and optional body HTTP checks: %s passed\n' "$count"

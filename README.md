@@ -187,6 +187,8 @@ return {
 
 For a small application, the whole policy is one hand-written file like the one above. For a large one, hand-writing hundreds of routes stops being practical — MediaWiki's and Gitea's policies are instead mostly **generated** from the upstream application's own source (a live introspection API for MediaWiki's `api.php`, a checked-in Swagger spec for Gitea's REST API), with only the genuinely app-specific parts — shared field definitions, header rules, route assembly — hand-maintained in `apps/<name>.lua`. The generated pieces still return the exact same declarative shape shown above; nothing about `core.lua` or `types.lua` changes to support this, it's purely a difference in how the `routes` table gets built.
 
+For a route that accepts either no body or a validated body, set `optional_body = true` alongside its JSON or form schema. A nonempty body still passes the configured content-type, size, and schema checks. Do not combine this option with `no_body = true`, which rejects bodies.
+
 ### Repeated query and form parameters
 
 Policies can opt in to duplicate handling separately for query parameters and form fields, at the app `defaults` level or on an individual route. A route setting overrides the app default:
@@ -338,7 +340,7 @@ The Docker stack exposes six ports:
 
 | Application | Status | Notes |
 |---|---|---|
-| [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `block` mode | 308 routes; compatibility with Vaultwarden 1.38.0 needs review |
+| [Vaultwarden](https://github.com/dani-garcia/vaultwarden) | `block` mode | 309 routes; compatibility with Vaultwarden 1.38.0 needs review |
 | [MediaWiki](https://www.mediawiki.org) | `block` mode | 204 routes; index.php / api.php / load.php, mostly generated from a live `action=paraminfo` introspection dump |
 | [Jellyfin](https://github.com/jellyfin/jellyfin) | `block` mode | 366 routes; library, playback, session, admin schemas |
 | [Gitea](https://gitea.com) | `log` mode | 1,249 routes covering the REST API, web UI, and git smart-HTTP/LFS; requires real-traffic validation |

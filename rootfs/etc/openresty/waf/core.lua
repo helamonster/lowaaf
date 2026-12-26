@@ -709,6 +709,17 @@ local function check_body(app, route)
     end
   end
 
+  -- A route may accept an empty body or validate a body when one is present.
+  -- Check the actual buffered body (including file-backed bodies), rather
+  -- than trusting Content-Length alone, so chunked bodies are not skipped.
+  if route.optional_body then
+    ngx.req.read_body()
+    local body = ngx.req.get_body_data()
+    local file = ngx.req.get_body_file()
+    local len = tonumber(ngx.var.http_content_length or "0") or 0
+    if not file and (body == nil or body == "") and len == 0 then return true end
+  end
+
   if json_schemas then
     ngx.req.read_body()
     local obj, err = cjson.decode(read_full_body())

@@ -868,7 +868,12 @@ local function test_route(route)
       -- matching a real `[FromBody] SomeDto?` signature that defaults
       -- server-side when omitted) legitimately accepts a literal JSON
       -- `null` body - that's valid input there, not malformed.
-      if case.body == "null" and gen.is_nullable(json_schema) then
+      if case.body == "" and route.optional_body then
+        local allowed = run_request({method=method, uri=uri, headers=base_headers, body=case.body})
+        if allowed then record(name, "optional empty body", "PASS")
+        else record(name, "optional empty body", "FAIL", "expected allow, got deny") end
+        goto continue_bad_body
+      elseif case.body == "null" and gen.is_nullable(json_schema) then
         record(name, "malformed json: " .. case.label, "SKIP", "schema is nullable - null is valid input")
         goto continue_bad_body
       end

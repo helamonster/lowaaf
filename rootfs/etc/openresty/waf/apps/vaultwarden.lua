@@ -672,6 +672,29 @@ local register_body = T.with_check(T.object({
   orgInviteToken = T.nullable(T.string({ max=4096 })), token = T.nullable(T.string({ max=4096 })),
 }, { required = { email=true } }), register_compat_check)
 
+-- JIT password provisioning requires the modern registration structures and
+-- one key-pair representation. Vaultwarden rejects both representations at once.
+local sso_jit_password_body = T.with_check(T.object({
+  masterPasswordAuthentication=T.nullable(register_auth_data),
+  MasterPasswordAuthentication=T.nullable(register_auth_data),
+  masterPasswordUnlock=T.nullable(register_unlock_data),
+  MasterPasswordUnlock=T.nullable(register_unlock_data),
+  keys=keys_data, accountKeys=T.nullable(register_account_keys),
+  masterPasswordHint=nu_sml, orgIdentifier=T.string({max=256}),
+  acceptOrganizationInvite=T.boolean(),
+}, {required={orgIdentifier=true, acceptOrganizationInvite=true}}), function(v, path)
+  if not (present(v, "masterPasswordAuthentication") or present(v, "MasterPasswordAuthentication")) then
+    return false, path .. ": master password authentication is required"
+  end
+  if not (present(v, "masterPasswordUnlock") or present(v, "MasterPasswordUnlock")) then
+    return false, path .. ": master password unlock data is required"
+  end
+  if not (present(v, "keys") or present(v, "accountKeys")) then
+    return false, path .. ": account keys are required"
+  end
+  return true
+end)
+
 -- Folder body: encrypted name plus an optional id (src/api/core/folders.rs:
 -- FolderData.id — accepted on both create and update, though the server
 -- ignores it on create and the path param wins on update)
@@ -1085,6 +1108,9 @@ return {
         state              = T.nullable(med),
         error              = T.nullable(med),
         error_description  = T.nullable(med),
+        -- OIDC providers can add these fields; Rocket ignores them here.
+        session_state      = T.nullable(med),
+        iss                = T.nullable(med),
       }) },
     -- authorize (identity.rs, AuthorizeData via FromForm): several fields
     -- declare a second #[field(name = uncased(...))] alias - both spellings
@@ -1464,12 +1490,8 @@ return {
         token                 = T.number_or_string({ integer=true, min=0, max=999999 }),
       }, { required = { masterPasswordHash=true, newEmail=true, key=true, newMasterPasswordHash=true, token=true } }) },
     -- Set password: used after SSO registration / invite with no prior password
-    -- kdf fields are top-level (flattened from KDFData struct)
-    -- Rust: SetPasswordData (accounts.rs:121) -- kdf/kdfIterations (via the
-    -- flattened KDFData), key, and masterPasswordHash are all non-Option.
-    -- SetPasswordData also #[serde(flatten)]s KDFData - same 4 missing
-    -- aliases (kdfType/iterations/memory/parallelism) as register_body,
-    -- found via the same full field-by-field re-audit.
+    -- Legacy flat and modern nested request forms are both supported;
+    -- Vaultwarden rejects mixing the two representations.
     { name = "set-password", method = "POST", path = [[^/api/accounts/set-password$]],
       content_type = "application/json",
       json = T.with_check(T.object({
@@ -1482,16 +1504,26 @@ return {
         kdfParallelism  = nu_kdf_parallelism,
         parallelism     = nu_kdf_parallelism,                                -- serde alias
         key             = enc,
+        userSymmetricKey = enc,
         keys            = T.nullable(asym_keys_body),
         masterPasswordHash = med,
+        master_password_hash = med,
         masterPasswordHint = T.nullable(sml),
         orgIdentifier      = T.nullable(T.string({ max=256 })),
-      }, { required = { key=true, masterPasswordHash=true } }), kdf_alias_check, {
+        accountKeys = T.nullable(register_account_keys),
+        masterPasswordAuthentication = T.nullable(register_auth_data),
+        MasterPasswordAuthentication = T.nullable(register_auth_data),
+        masterPasswordUnlock = T.nullable(register_unlock_data),
+        MasterPasswordUnlock = T.nullable(register_unlock_data),
+      }), register_compat_check, {
         { value = { key="a", masterPasswordHash="a", kdfIterations=1 },
           label = "kdf and kdfType both absent" },
         { value = { key="a", masterPasswordHash="a", kdf=0 },
           label = "kdfIterations and iterations both absent" },
       }) },
+    { name = "sso jit finish password", method = "POST",
+      path = [[^/api/sso-jit-provision-finish/password$]],
+      content_type = "application/json", json = sso_jit_password_body },
 
     -- ---------------------------------------------------------------------------
     -- Key rotation (heavyweight — re-encrypts all vault data)
@@ -1895,7 +1927,9 @@ return {
     { name = "org rotate-api-key", method = "POST", path = "^/api/organizations/" .. U .. "/rotate-api-key$",
       content_type = "application/json", json = password_or_otp },
     -- SSO domain stub: always returns a dummy value
-    { name = "org sso-verified", method = "POST", path = [[^/api/organizations/domain/sso/verified$]], no_body = true },
+    { name = "org sso-verified", method = "POST", path = [[^/api/organizations/domain/sso/verified$]],
+      content_type = "application/json", optional_body = true,
+      json = T.object({email=T.email()}, {required={email=true}}) },
     { name = "org create", method = "POST", path = [[^/api/organizations$]],
       content_type = "application/json",
       json = T.object({

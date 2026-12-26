@@ -101,6 +101,42 @@ for _, path in ipairs({"/identity/accounts/register/finish", "/identity/accounts
   registration.accountKeys.signatureKeyPair.verifyingKey = "public"
 end
 
+local jit = {
+  masterPasswordAuthentication=registration.masterPasswordAuthentication,
+  masterPasswordUnlock=registration.masterPasswordUnlock,
+  accountKeys=registration.accountKeys, orgIdentifier="organization", acceptOrganizationInvite=true,
+}
+local jit_path = "/api/sso-jit-provision-finish/password"
+check("POST", jit_path, jit, false)
+jit.accountKeys = nil
+jit.keys = {encryptedPrivateKey="key", publicKey="public"}
+check("POST", jit_path, jit, false)
+jit.keys = nil
+check("POST", jit_path, jit, true)
+jit.keys = {encryptedPrivateKey="key", publicKey="public"}
+jit.acceptOrganizationInvite = "true"
+check("POST", jit_path, jit, true)
+jit.acceptOrganizationInvite = true
+jit.masterPasswordUnlock.containedKeyId = "invalid"
+check("POST", jit_path, jit, true)
+jit.masterPasswordUnlock.containedKeyId = string.rep("a",32)
+check("GET", jit_path, nil, true)
+check("POST", "/api/accounts/set-password", {
+  masterPasswordAuthentication=jit.masterPasswordAuthentication,
+  masterPasswordUnlock=jit.masterPasswordUnlock, accountKeys=registration.accountKeys,
+}, false)
+check("POST", "/api/accounts/set-password", {kdf=0, kdfIterations=600000, key="key", masterPasswordHash="hash"}, false)
+check("POST", "/api/accounts/set-password", {masterPasswordUnlock=jit.masterPasswordUnlock}, true)
+local discovery_path = "/api/organizations/domain/sso/verified"
+check("POST", discovery_path, nil, false)
+check("POST", discovery_path, {email="sso@example.test"}, false)
+check("POST", discovery_path, {email="invalid"}, true)
+check("POST", discovery_path, {email="sso@example.test", unexpected=true}, true)
+check("POST", discovery_path, "{bad", true)
+check("GET", "/identity/connect/oidc-signin", nil, false,
+  {code="code", state="state", session_state="session", iss="http://issuer.example.test"})
+check("GET", "/identity/connect/oidc-signin", nil, true, {unexpected="value"})
+
 local cipher_path = "/api/ciphers"
 local blob = '{"format_version":1,"ciphertext":"synthetic"}'
 assert(app.compatibility.cipher_v2 == true, "V2 cipher support must be enabled by default")
