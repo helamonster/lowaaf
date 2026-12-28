@@ -286,6 +286,8 @@ The first command checks the anonymous hub on the HTTPS and HTTP test listeners.
 
 `python3 test/vaultwarden_device_keys_http.py` exercises trusted-device key updates and trust removal against the local stack. It creates a disposable account and uses synthetic key strings; it does not test an SSO client or cryptographic interoperability. The account remains in the test database.
 
+`python3 test/vaultwarden_android_aliases_http.py` checks Android-style account-key and bulk-share field aliases against the local stack. It creates a disposable account and checks backend responses without changing its keys or sharing ciphers; it does not exercise the full Android workflows.
+
 The Vaultwarden policy targets 1.38.0 and enables support for the newer cipher `data` format by default. Vaultwarden 1.37.5 does not preserve this field and can discard its contents; do not use the enabled V2 policy with that version. On 1.38.0, the bundled web vault registered a V2 account, created and updated a login item, and decrypted it after logout and sync through LOWAAF in block mode. The [Android 2026.12.0 audit notes](notes/apps/vaultwarden/android-2026.12.0-audit.md) describe the 1.37.5 findings; the [initial 1.38.0 review](notes/apps/vaultwarden/1.38.0-compatibility-review.md) lists remaining work.
 
 The runner temporarily forces block mode in the container for the duration of the test (by touching `/tmp/waf-block-mode`) and restores it on exit. A small number of offline cases are skipped in online mode where HTTP semantics differ — for example, nginx strips null bytes from headers before the WAF sees them, and URL-encoding collapses type mismatches to strings.

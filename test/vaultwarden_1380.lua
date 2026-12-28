@@ -101,6 +101,29 @@ for _, path in ipairs({"/identity/accounts/register/finish", "/identity/accounts
   registration.accountKeys.signatureKeyPair.verifyingKey = "public"
 end
 
+local keys_path = "/api/accounts/keys"
+check("POST", keys_path, {encryptedPrivateKey="key", publicKey="public"}, false)
+check("POST", keys_path, {EncryptedPrivateKey="key", PublicKey="public"}, false)
+check("POST", keys_path, {EncryptedPrivateKey="key", publicKey="public"}, false)
+check("POST", keys_path, {encryptedPrivateKey="key", PublicKey="public", accountKeys=registration.accountKeys,
+  userKeyId=string.rep("a",32)}, false)
+check("POST", keys_path, {EncryptedPrivateKey="key"}, true)
+check("POST", keys_path, {EncryptedPrivateKey=123, PublicKey="public"}, true)
+check("POST", keys_path, {EncryptedPrivateKey="key", PublicKey="public", userKeyId="bad"}, true)
+check("POST", keys_path, {EncryptedPrivateKey="key", PublicKey="public", extra=true}, true)
+-- The aliases are not accepted by the separate organization key model.
+check("POST", "/api/organizations/" .. org .. "/keys", {EncryptedPrivateKey="key", PublicKey="public"}, true)
+
+local bulk_share_path = "/api/ciphers/share"
+local shared_cipher = {type=1, name="encrypted", login={}}
+check("PUT", bulk_share_path, {ciphers={shared_cipher}, collectionIds={org}}, false)
+check("PUT", bulk_share_path, {Ciphers={shared_cipher}, CollectionIds={org}}, false)
+check("PUT", bulk_share_path, {Ciphers={shared_cipher}, collectionIds={org}}, false)
+check("PUT", bulk_share_path, {Ciphers={shared_cipher}}, true)
+check("PUT", bulk_share_path, {Ciphers={{type=1, name="encrypted"}}, CollectionIds={org}}, true)
+check("PUT", bulk_share_path, {Ciphers={shared_cipher}, CollectionIds={"bad"}}, true)
+check("PUT", bulk_share_path, {Ciphers={shared_cipher}, CollectionIds={org}, extra=true}, true)
+
 local jit = {
   masterPasswordAuthentication=registration.masterPasswordAuthentication,
   masterPasswordUnlock=registration.masterPasswordUnlock,

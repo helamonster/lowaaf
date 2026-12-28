@@ -638,6 +638,23 @@ local register_account_keys = T.object({
   securityState = T.nullable(rotation_security_state),
 }, { required = { userKeyEncryptedAccountPrivateKey=true, accountPublicKey=true } })
 
+-- PostKeysData accepts these PascalCase aliases only on /accounts/keys.
+-- Vaultwarden's deserializer rejects duplicate spellings of the same key.
+local account_keys_update = T.with_check(T.object({
+  encryptedPrivateKey=enc, EncryptedPrivateKey=enc,
+  publicKey=T.string({max=4096}), PublicKey=T.string({max=4096}),
+  accountKeys=T.nullable(register_account_keys),
+  userKeyId=T.nullable(T.string({min=32, max=32, match=[[^[0-9a-f]{32}$]]})),
+}), function(v, path)
+  if not (present(v, "encryptedPrivateKey") or present(v, "EncryptedPrivateKey")) then
+    return false, path .. ": encrypted private key is required"
+  end
+  if not (present(v, "publicKey") or present(v, "PublicKey")) then
+    return false, path .. ": public key is required"
+  end
+  return true
+end)
+
 local function register_compat_check(v, path)
   local auth = present(v, "masterPasswordAuthentication") or present(v, "MasterPasswordAuthentication")
   local unlock = present(v, "masterPasswordUnlock") or present(v, "MasterPasswordUnlock")
@@ -1289,14 +1306,19 @@ return {
     { name = "cipher create-post", method = "POST", path = [[^/api/ciphers/create$]],
       content_type = "application/json",
       json = share_cipher_body },
-    -- Bulk share: re-encrypts and moves multiple ciphers into org collections at once
-    -- ShareSelectedCipherData: both fields required (a real gap).
+    -- Bulk share: both fields are required, using either serde spelling.
     { name = "ciphers share-bulk",   method = "PUT",  path = [[^/api/ciphers/share$]],
       content_type = "application/json",
-      json = T.object({
+      json = T.with_check(T.object({
         ciphers       = T.array(cipher_body, { max=2000 }),
+        Ciphers       = T.array(cipher_body, { max=2000 }),
         collectionIds = T.array(T.uuid(), { max=200 }),
-      }, { required = { ciphers=true, collectionIds=true } }) },
+        CollectionIds = T.array(T.uuid(), { max=200 }),
+      }), function(v, path)
+        if not (present(v, "ciphers") or present(v, "Ciphers")) then return false, path .. ": ciphers are required" end
+        if not (present(v, "collectionIds") or present(v, "CollectionIds")) then return false, path .. ": collection IDs are required" end
+        return true
+      end) },
     -- Bulk soft-delete aliases
     { name = "ciphers soft-delete-post",      method = "POST",   path = [[^/api/ciphers/delete$]],         content_type = "application/json", json = cipher_ids_body },
     { name = "ciphers soft-delete-put",       method = "PUT",    path = [[^/api/ciphers/delete$]],         content_type = "application/json", json = cipher_ids_body },
@@ -1435,7 +1457,7 @@ return {
     { name = "key update",  method = "POST", path = [[^/api/accounts/key$]],  content_type = "application/json" },
     { name = "keys update", method = "POST", path = [[^/api/accounts/keys$]],
       content_type = "application/json",
-      json = asym_keys_body },
+      json = account_keys_update },
     { name = "keys get", method = "GET", path = [[^/api/accounts/keys$]], no_body = true },
     -- Vaultwarden authenticates the caller and returns that account's data.
     { name = "key rotation data", method = "GET",
