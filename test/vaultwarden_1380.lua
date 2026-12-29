@@ -26,6 +26,49 @@ for _, uri in ipairs({
 end
 
 local org = "12345678-1234-4234-8234-123456789abc"
+local org_base = "/api/organizations/" .. org
+local member_restore = org_base .. "/users/" .. org .. "/restore/vnext"
+check("PUT", member_restore, nil, false)
+check("PUT", member_restore, {}, false)
+check("PUT", member_restore, {defaultUserCollectionName="encrypted"}, false)
+check("PUT", member_restore, {defaultUserCollectionName=42}, true)
+check("PUT", member_restore, {defaultUserCollectionName=string.rep("a",1001)}, true)
+check("PUT", member_restore, {unexpected=true}, true)
+check("POST", org_base .. "/users/" .. org .. "/confirm", {key="key", defaultUserCollectionName="encrypted"}, false)
+check("PUT", org_base .. "/users/" .. org, {type=2, defaultUserCollectionName="encrypted"}, false)
+check("PUT", org_base .. "/policies/5", {policy={enabled=true}, metadata={defaultUserCollectionName="encrypted"}}, false)
+check("PUT", org_base .. "/policies/5", {enabled=true}, false) -- legacy form
+check("PUT", org_base .. "/policies/5", {policy={enabled=true}, metadata={defaultUserCollectionName=123}}, true)
+check("PUT", org_base .. "/users/restore", {ids={org}, defaultUserCollectionName="encrypted"}, false)
+check("PUT", org_base .. "/users/restore", {ids={org}, defaultUserCollectionName=42}, true)
+check("PUT", org_base .. "/users/revoke-self", nil, false)
+check("PUT", org_base .. "/users/revoke-self", "unexpected", true)
+check("POST", org_base .. "/users/revoke-self", nil, true)
+for _, suffix in ipairs({"shared-folders", "shared-folders_v2", "shared-folders-admin"}) do
+  local path = "/api/ciphers/" .. org .. "/" .. suffix
+  check("PUT", path, {sharedFolderIds={org}}, false)
+  check("PUT", path, {SharedFolderIds={org}}, false)
+  check("PUT", path, {sharedFolderIds={"invalid"}}, true)
+  check("PUT", path, {}, true)
+  check("POST", path, {sharedFolderIds={org}}, true)
+end
+local bulk_folders = "/api/ciphers/bulk-shared-folders"
+check("POST", bulk_folders, {organizationId=org, cipherIds={org}, sharedFolderIds={org}, removeSharedFolders=false}, false)
+check("POST", bulk_folders, {organizationId=org, cipherIds={org}, sharedFolderIds={org}, removeSharedFolders="false"}, true)
+check("POST", bulk_folders, {organizationId=org, cipherIds={org}, sharedFolderIds={org}}, true)
+check("GET", org_base .. "/private-key", nil, false)
+check("GET", "/api/ciphers/" .. org .. "/attachment/abc123/admin", nil, false)
+check("GET", "/api/ciphers/" .. org .. "/attachment/abc123/admin", "unexpected", true)
+check("GET", org_base .. "/users/keys/pending-v2-upgrades", nil, false, {continuationToken=org})
+check("GET", org_base .. "/users/keys/pending-v2-upgrades", nil, true, {continuationToken="bad"})
+local upgrades_path = org_base .. "/users/keys/v2-upgrades"
+check("POST", upgrades_path, {upgrades={{organizationUserId=org, userKeyId=string.rep("a",32), accountRecoveryKey="key"}}}, false)
+check("POST", upgrades_path, {upgrades={{organizationUserId=org, userKeyId="bad"}}}, true)
+check("POST", upgrades_path, {upgrades={{userKeyId=string.rep("a",32)}}}, true)
+local org_key_path = org_base .. "/keys/organization-key-id"
+check("POST", org_key_path, {organizationKeyId=string.rep("a",32)}, false)
+check("POST", org_key_path, {organizationKeyId=string.rep("A",32)}, true)
+check("GET", org_key_path, nil, true)
 local device_keys_path = "/api/devices/" .. org .. "/keys"
 local device_keys = {encryptedUserKey="user", encryptedPublicKey="public", encryptedPrivateKey="private"}
 check("PUT", device_keys_path, device_keys, false)
@@ -68,6 +111,9 @@ check("PUT", "/api/webauthn", update_passkey, true)
 check("DELETE", "/api/webauthn/" .. org .. "/delete", nil, true)
 check("POST", "/api/webauthn/not-a-uuid/delete", {}, true)
 local details = "/api/ciphers/organization-details"
+check("GET", details .. "/assigned", nil, false, {organizationId=org})
+check("GET", details .. "/assigned", nil, true, {})
+check("GET", details .. "/assigned", nil, true, {organizationId=org, unexpected="true"})
 check("GET", details, nil, false, {organizationId=org})
 check("GET", details, nil, false, {organizationId=org, includeMemberItems="false"})
 check("GET", details, nil, false, {organizationId=org, includeMemberItems="true"})

@@ -787,6 +787,15 @@ local cipher_collections_body = T.with_check(T.object({
 }), collection_ids_check, {
   { value = {}, label = "collectionIds and CollectionIds both absent" },
 })
+local cipher_shared_folders_body = T.with_check(T.object({
+  sharedFolderIds = T.array(T.uuid(), {max=200}),
+  SharedFolderIds = T.array(T.uuid(), {max=200}),
+}), function(v, path)
+  if not (present(v, "sharedFolderIds") or present(v, "SharedFolderIds")) then
+    return false, path .. ": shared folder IDs are required"
+  end
+  return true
+end)
 
 -- Settings: equivalent domain groupings
 -- (src/api/core/accounts.rs: EquivalentDomainData)
@@ -1229,6 +1238,12 @@ return {
     { name = "cipher collections-v2",   methods = { "PUT", "POST" }, path = "^/api/ciphers/" .. U .. "/collections_v2$",     content_type = "application/json", json = cipher_collections_body },
     { name = "cipher collections",      methods = { "PUT", "POST" }, path = "^/api/ciphers/" .. U .. "/collections$",        content_type = "application/json", json = cipher_collections_body },
     { name = "cipher collections-admin",methods = { "PUT", "POST" }, path = "^/api/ciphers/" .. U .. "/collections-admin$",  content_type = "application/json", json = cipher_collections_body },
+    { name = "cipher shared folders", method = "PUT", path = "^/api/ciphers/" .. U .. "/shared-folders$",
+      content_type = "application/json", json = cipher_shared_folders_body },
+    { name = "cipher shared folders v2", method = "PUT", path = "^/api/ciphers/" .. U .. "/shared-folders_v2$",
+      content_type = "application/json", json = cipher_shared_folders_body },
+    { name = "cipher shared folders admin", method = "PUT", path = "^/api/ciphers/" .. U .. "/shared-folders-admin$",
+      content_type = "application/json", json = cipher_shared_folders_body },
     -- Bulk collection assignment across multiple ciphers at once (org vault view)
     -- (src/api/core/organizations.rs: BulkCollectionsData — all fields required)
     { name = "ciphers bulk-collections", method = "POST", path = [[^/api/ciphers/bulk-collections$]],
@@ -1239,6 +1254,11 @@ return {
         collectionIds     = T.array(T.uuid(), { max=200 }),
         removeCollections = T.boolean(),
       }, { required = { organizationId=true, cipherIds=true, collectionIds=true, removeCollections=true } }) },
+    { name = "ciphers bulk shared folders", method = "POST", path = [[^/api/ciphers/bulk-shared-folders$]],
+      content_type = "application/json", json = T.object({
+        organizationId=T.uuid(), cipherIds=T.array(T.uuid(), {max=2000}),
+        sharedFolderIds=T.array(T.uuid(), {max=200}), removeSharedFolders=T.boolean(),
+      }, {required={organizationId=true, cipherIds=true, sharedFolderIds=true, removeSharedFolders=true}}) },
     -- Soft-delete POST alias (clients may use POST or PUT for idempotency)
     { name = "cipher soft-delete-post",      method = "POST",   path = "^/api/ciphers/" .. U .. "/delete$",         no_body = true },
     -- Admin soft-delete (org admin can trash any cipher)
@@ -1300,6 +1320,8 @@ return {
     { name = "org cipher details", method = "GET", path = [[^/api/ciphers/organization-details$]],
       query = T.object({ organizationId = T.uuid(), includeMemberItems = T.bool_query() },
         { required = { organizationId=true } }), no_body = true },
+    { name = "org assigned cipher details", method = "GET", path = [[^/api/ciphers/organization-details/assigned$]],
+      query = T.object({organizationId=T.uuid()}, {required={organizationId=true}}), no_body = true },
     -- POST alias for cipher create (some older clients use /ciphers/create).
     -- Same ShareCipherData wrapper as "cipher share"/"cipher admin create",
     -- not a bare cipher_body (src/api/core/ciphers.rs: post_ciphers_create).
@@ -1353,6 +1375,7 @@ return {
     { name = "attachment create-v2", method = "POST",   path = "^/api/ciphers/" .. U .. "/attachment/v2$",
       content_type = "application/json", json = attachment_init_body },
     { name = "attachment get",       method = "GET",    path = "^/api/ciphers/" .. U .. "/attachment/" .. FILEID .. "$", no_body = true },
+    { name = "attachment admin get", method = "GET", path = "^/api/ciphers/" .. U .. "/attachment/" .. FILEID .. "/admin$", no_body = true },
     { name = "attachment upload",    method = "POST",   path = "^/api/ciphers/" .. U .. "/attachment/" .. FILEID .. "$",
       content_type = "multipart/form-data" },
     { name = "attachment delete",    method = "DELETE", path = "^/api/ciphers/" .. U .. "/attachment/" .. FILEID .. "$", no_body = true },
@@ -2027,6 +2050,7 @@ return {
         collections = T.nullable(T.array(collection_access_entry, { max=500 })),
         groups      = T.nullable(T.array(T.uuid(), { max=500 })),
         permissions = T.nullable(permissions_body),
+        defaultUserCollectionName = T.nullable(T.string({max=1000, not_match="[\\x00-\\x1f]"})),
       }, { required = { type=true } }) },
     { name = "org user delete",  method = "DELETE", path = "^/api/organizations/" .. U .. "/users/" .. U .. "$", no_body = true },
     -- InviteData: emails/groups/type all required (non-Option); collections
@@ -2057,26 +2081,35 @@ return {
         keys = T.nullable(T.array(T.object({
           id  = nu_uuid,
           key = T.nullable(enc),
+          defaultUserCollectionName = T.nullable(T.string({max=1000, not_match="[\\x00-\\x1f]"})),
         }), { max=500 })),
+        defaultUserCollectionName = T.nullable(T.string({max=1000, not_match="[\\x00-\\x1f]"})),
       }) },
     { name = "org user confirm",  method = "POST", path = "^/api/organizations/" .. U .. "/users/" .. U .. "/confirm$",
       content_type = "application/json",
-      json = T.object({ id = nu_uuid, key = T.nullable(enc) }) },
+      json = T.object({ id = nu_uuid, key = T.nullable(enc),
+        defaultUserCollectionName = T.nullable(T.string({max=1000, not_match="[\\x00-\\x1f]"})) }) },
     { name = "org users bulk-delete", method = "DELETE", path = "^/api/organizations/" .. U .. "/users$",
       content_type = "application/json", json = bulk_uuid_ids },
     { name = "org users public-keys", method = "POST", path = "^/api/organizations/" .. U .. "/users/public-keys$",
       content_type = "application/json", json = bulk_uuid_ids },
 
     -- Revoke / restore org membership
+    { name = "org user revoke self", method = "PUT", path = "^/api/organizations/" .. U .. "/users/revoke-self$", no_body = true },
     { name = "org user revoke",        method = "PUT", path = "^/api/organizations/" .. U .. "/users/" .. U .. "/revoke$",  no_body = true },
     -- Bulk revoke: ids=null means all confirmed members
     { name = "org users revoke-bulk",  method = "PUT", path = "^/api/organizations/" .. U .. "/users/revoke$",
       content_type = "application/json",
       json = T.object({ ids = T.nullable(T.array(T.uuid(), { max=2000 })) }) },
     { name = "org user restore",       method = "PUT", path = "^/api/organizations/" .. U .. "/users/" .. U .. "/restore$", no_body = true },
-    { name = "org user restore vnext", method = "PUT", path = "^/api/organizations/" .. U .. "/users/" .. U .. "/restore/vnext$", no_body = true },
+    { name = "org user restore vnext", method = "PUT", path = "^/api/organizations/" .. U .. "/users/" .. U .. "/restore/vnext$",
+      content_type = "application/json", optional_body = true,
+      json = T.object({defaultUserCollectionName=T.nullable(T.string({max=1000, not_match="[\\x00-\\x1f]"}))}) },
     { name = "org users restore-bulk", method = "PUT", path = "^/api/organizations/" .. U .. "/users/restore$",
-      content_type = "application/json", json = bulk_uuid_ids },
+      content_type = "application/json", json = T.object({
+        ids=T.array(T.uuid(), {max=2000}),
+        defaultUserCollectionName=T.nullable(T.string({max=1000, not_match="[\\x00-\\x1f]"})),
+      }, {required={ids=true}}) },
 
     -- Account recovery / reset-password
     { name = "org user recover account", method = "PUT",
@@ -2130,10 +2163,15 @@ return {
     -- PolicyData.enabled is required (a real gap).
     { name = "org policy update",  method = "PUT", path = "^/api/organizations/" .. U .. "/policies/[0-9]{1,3}$",
       content_type = "application/json",
-      json = T.object({
-        enabled = T.boolean(),
-        data    = T.nullable(T.any()),  -- shape varies by policy type
-      }, { required = { enabled=true } }) },
+      json_schemas = {
+        T.object({ enabled=T.boolean(), data=T.nullable(T.any()) }, {required={enabled=true}}),
+        T.object({
+          policy=T.object({enabled=T.boolean(), data=T.nullable(T.any())}, {required={enabled=true}}),
+          metadata=T.nullable(T.object({
+            defaultUserCollectionName=T.nullable(T.string({max=1000, not_match="[\\x00-\\x1f]"})),
+          })),
+        }, {required={policy=true}}),
+      } },
     { name = "org policy update-vnext", method = "PUT", path = "^/api/organizations/" .. U .. "/policies/[0-9]{1,3}/vnext$",
       content_type = "application/json",
       json = T.object({
@@ -2154,6 +2192,18 @@ return {
     -- Org public key (GET /public-key and backward-compat GET /keys alias)
     { name = "org public-key", method = "GET", path = "^/api/organizations/" .. U .. "/public-key$", no_body = true },
     { name = "org keys-get",   method = "GET", path = "^/api/organizations/" .. U .. "/keys$",       no_body = true },
+    { name = "org private key", method = "GET", path = "^/api/organizations/" .. U .. "/private-key$", no_body = true },
+    { name = "org pending key upgrades", method = "GET", path = "^/api/organizations/" .. U .. "/users/keys/pending-v2-upgrades$",
+      no_body = true, query = T.object({continuationToken=T.uuid()}) },
+    { name = "org key upgrades", method = "POST", path = "^/api/organizations/" .. U .. "/users/keys/v2-upgrades$",
+      content_type = "application/json", json = T.object({upgrades=T.array(T.object({
+        organizationUserId=T.uuid(), userKeyId=T.string({min=32, max=32, match=[[^[0-9a-f]{32}$]]}),
+        accountRecoveryKey=nu_enc,
+      }, {required={organizationUserId=true, userKeyId=true}}), {max=100})}, {required={upgrades=true}}) },
+    { name = "org key id", method = "POST", path = "^/api/organizations/" .. U .. "/keys/organization-key-id$",
+      content_type = "application/json", json = T.object({
+        organizationKeyId=T.string({min=32, max=32, match=[[^[0-9a-f]{32}$]]}),
+      }, {required={organizationKeyId=true}}) },
 
     -- Vault export
     { name = "org export", method = "GET", path = "^/api/organizations/" .. U .. "/export$", no_body = true },
