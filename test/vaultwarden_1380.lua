@@ -26,6 +26,34 @@ for _, uri in ipairs({
 end
 
 local org = "12345678-1234-4234-8234-123456789abc"
+local email_send = {type=0, key="encrypted", name="encrypted", deletionDate="2026-12-31T00:00:00Z",
+  disabled=false, text={text="encrypted"}, authType=0, emails="one@example.test, two@example.test"}
+check("POST", "/api/sends", email_send, false)
+check("PUT", "/api/sends/" .. org, email_send, false)
+email_send.type, email_send.text, email_send.file = 1, nil, {fileName="encrypted"}
+check("POST", "/api/sends/file/v2", email_send, false)
+email_send.type, email_send.text, email_send.file = 0, {text="encrypted"}, nil
+email_send.deletionDate = "2027-01-05T05:23:54+00:00"
+check("POST", "/api/sends", email_send, false)
+email_send.deletionDate = "2027-01-05T05:23:54-06:00"
+check("POST", "/api/sends", email_send, false)
+email_send.deletionDate = "2027-01-05T05:23:54+0000"
+check("POST", "/api/sends", email_send, true)
+email_send.deletionDate = "2026-12-31T00:00:00Z"
+email_send.emails = nil
+check("POST", "/api/sends", email_send, true)
+check("PUT", "/api/sends/" .. org, email_send, true)
+for _, bad in ipairs({"", " ", "one@example.test,,two@example.test", "invalid", "one@example.test\n"}) do
+  email_send.emails = bad
+  check("POST", "/api/sends", email_send, true)
+end
+email_send.emails = {"one@example.test"}
+check("POST", "/api/sends", email_send, true)
+email_send.emails = "one@example.test"
+email_send.authType = 2
+check("POST", "/api/sends", email_send, true)
+email_send.emails, email_send.authType = nil, 3
+check("POST", "/api/sends", email_send, true)
 local org_base = "/api/organizations/" .. org
 local member_restore = org_base .. "/users/" .. org .. "/restore/vnext"
 check("PUT", member_restore, nil, false)

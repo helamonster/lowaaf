@@ -144,6 +144,10 @@ check("POST", "/identity/connect/token", nil, false, nil,
   {grant_type="send_access",client_id="web",scope="api.send.access",send_id="AAAAAAAAAAAAAAAAAAAAAA",password_hash_b64="hash"})
 check("POST", "/identity/connect/token", nil, false, nil,
   {grant_type="send_access",client_id="send",scope="api.send.access",send_id="AAAAAAAAAAAAAAAAAAAAAA"})
+check("POST", "/identity/connect/token", nil, false, nil,
+  {grant_type="send_access",client_id="send",scope="api.send.access",send_id="AAAAAAAAAAAAAAAAAAAAAA",email="one@example.test",otp="123456"})
+check("POST", "/identity/connect/token", nil, true, nil,
+  {grant_type="send_access",client_id="send",send_id="AAAAAAAAAAAAAAAAAAAAAA",email="one@example.test",otp="invalid"})
 for _, field in ipairs({"deviceResponse", "device_response"}) do
   local form = {grant_type="webauthn", client_id="web", token="token"}
   form[field] = '{}'

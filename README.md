@@ -292,6 +292,8 @@ The first command checks the anonymous hub on the HTTPS and HTTP test listeners.
 
 The Vaultwarden policy targets 1.38.0 and enables support for the newer cipher `data` format by default. Vaultwarden 1.37.5 does not preserve this field and can discard its contents; do not use the enabled V2 policy with that version. On 1.38.0, the bundled web vault registered a V2 account, created and updated a login item, and decrypted it after logout and sync through LOWAAF in block mode. The [Android 2026.12.0 audit notes](notes/apps/vaultwarden/android-2026.12.0-audit.md) describe the 1.37.5 findings; the [initial 1.38.0 review](notes/apps/vaultwarden/1.38.0-compatibility-review.md) lists remaining work.
 
+Email-restricted Sends require Vaultwarden 1.38.0 or later and working SMTP configuration; Vaultwarden 1.37.5 does not enforce email restrictions. LOWAAF validates the recipient list and allows the verification and access requests. The web tests below exercise email-restricted text and file Sends through the WAF in block mode; other clients have not been verified end to end.
+
 The runner temporarily forces block mode in the container for the duration of the test (by touching `/tmp/waf-block-mode`) and restores it on exit. A small number of offline cases are skipped in online mode where HTTP semantics differ — for example, nginx strips null bytes from headers before the WAF sees them, and URL-encoding collapses type mismatches to strings.
 
 Running both suites together catches bug classes that neither catches alone:
@@ -308,6 +310,26 @@ bash tools.sh online-test-cli --no-reset
 
 The `--no-reset` option uses an existing test account and preserves the stack's volumes. Set `VW_TEST_EMAIL` and `VW_TEST_PASSWORD` to select that account; defaults are provided for the test stack. Without `--no-reset`, the script runs `docker compose down -v` and removes the Compose stack's volumes, including the test databases.
 
+### Web-client integration tests
+
+The web suite uses Playwright to exercise the Vaultwarden 1.38.0 web vault through LOWAAF. It checks unrestricted and password-protected text Sends; creating, updating, and opening email-restricted text Sends; invalid credentials and unlisted recipients; and uploading and downloading an email-restricted file Send. It also fails if a browser request is blocked by LOWAAF.
+
+Requirements are Docker with Compose, Node.js and npm, Python 3, OpenSSL, curl, and a Chromium browser. Install the pinned Node dependency and a Playwright browser once:
+
+```bash
+npm ci --prefix test/web
+npx --prefix test/web playwright install chromium
+bash tools.sh online-test-web
+```
+
+If Playwright does not provide a browser for your platform, use a compatible local Chrome or Chromium executable instead:
+
+```bash
+CHROME_EXECUTABLE_PATH=/path/to/chrome bash tools.sh online-test-web
+```
+
+The command creates a separate temporary Compose project, Vaultwarden database, self-signed certificate, browser contexts, and SMTP capture service. It binds a local port selected for the run, uses disposable credentials and content, and removes the project's containers, volumes, captured emails, and temporary files when it exits. It does not reset the regular test stack. Set `LOWAAF_WEB_PORT` to choose the local port, or `LOWAAF_WEB_HEADFUL=1` to show the browser on an available display.
+
 ---
 
 ## Development Tools
@@ -319,6 +341,7 @@ The `--no-reset` option uses an existing test account and preserves the stack's 
 | `offline-test [app]` | Run WAF unit tests via `resty` (mock, no Docker) |
 | `online-test-full [app]` | Live HTTP replay of the full test suite against Docker |
 | `online-test-cli [--no-reset]` | `bw` CLI integration tests against Docker |
+| `online-test-web` | Isolated Vaultwarden web-client Send tests |
 | `docker-test-up` | Start the OpenResty, Vaultwarden, MediaWiki, Gitea, and Jellyfin Docker test services |
 | `docker-test-down` | Stop the Docker stack |
 | `docker-test-reload` | Reload OpenResty in-container (picks up WAF code changes without restart) |

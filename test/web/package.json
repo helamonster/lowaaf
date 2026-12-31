@@ -1,0 +1,7 @@
+{
+  "name": "lowaaf-web-tests",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Browser integration tests for LOWAAF",
+  "dependencies": { "playwright": "1.57.0" }
+}

@@ -1,0 +1,30 @@
+services:
+  mail:
+    image: python:3.12-slim
+    command: ["python3", "-u", "/capture.py"]
+    volumes:
+      - ./capture.py:/capture.py:ro
+      - ${LOWAAF_WEB_TMP}/mail:/mail
+  vaultwarden:
+    image: vaultwarden/server:1.38.0
+    environment:
+      DOMAIN: "https://localhost:${LOWAAF_WEB_PORT}"
+      SIGNUPS_ALLOWED: "true"
+      SIGNUPS_VERIFY: "false"
+      SMTP_HOST: mail
+      SMTP_PORT: "1025"
+      SMTP_SECURITY: "off"
+      SMTP_FROM: sender@example.test
+      LOG_LEVEL: warn
+    volumes: ["vault-data:/data"]
+    depends_on: [mail]
+  openresty:
+    image: openresty/openresty:1.31.1.1-alpine
+    ports: ["127.0.0.1:${LOWAAF_WEB_PORT}:443"]
+    volumes:
+      - ../../rootfs/etc/openresty/waf:/etc/openresty/waf:ro
+      - ./nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ${LOWAAF_WEB_TMP}/certs:/certs:ro
+    depends_on: [vaultwarden]
+volumes:
+  vault-data:

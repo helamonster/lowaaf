@@ -572,9 +572,9 @@ end
 -- Authorization header helpers (singletons — no parameters)
 -- ---------------------------------------------------------------------------
 
--- ISO 8601 UTC datetime: YYYY-MM-DDTHH:MM:SS[.fractional]Z
+-- ISO 8601 datetime with a UTC designator or numeric timezone offset.
 do
-  local fn = T.string({ max=32, match=[[^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$]] })
+  local fn = T.string({ max=32, match=[[^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$]] })
   T._registry[fn] = { type = "iso8601" }
   function T.iso8601() return fn end
 end

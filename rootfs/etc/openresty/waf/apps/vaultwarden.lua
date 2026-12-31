@@ -442,11 +442,48 @@ end, {
   { value="123", label="string file size" },
 })
 
+-- 1.38.0 stores a comma-separated recipient string; older policy versions
+-- also accepted arrays. Validate every address in either representation.
+local send_email_address = T.email()
+local send_email_array = T.array(send_email_address, {max=1000})
+local send_auth_number = T.number({integer=true, min=0, max=2})
+local send_auth_type = T.with_check(T.any(), function(v, path)
+  return send_auth_number(v, path)
+end, {
+  {value=3, label="unknown Send authentication type"},
+  {value="0", label="Send authentication type is not numeric"},
+}, {
+  {value=0, label="email authentication"},
+  {value=1, label="password authentication"},
+  {value=2, label="no authentication"},
+})
+local send_emails = T.with_check(T.any(), function(v, path)
+  if type(v) == "table" then return send_email_array(v, path) end
+  if type(v) ~= "string" then return false, path .. ": expected an email list" end
+  if #v > 320999 then return false, path .. ": email list too long" end
+  if v:find("[%z\1-\31\127]") then return false, path .. ": invalid email list" end
+  if v == "" then return true end
+  local count = 0
+  for part in (v .. ","):gmatch("(.-),") do
+    count = count + 1
+    if count > 1000 then return false, path .. ": too many email addresses" end
+    local address = part:match("^%s*(.-)%s*$")
+    local ok = send_email_address(address, path)
+    if not ok then return false, path .. ": invalid email address" end
+  end
+  return true
+end, {
+  {value=42, label="email list is not a string or array"},
+  {value="user@example.test,,other@example.test", label="empty email list entry"},
+}, {
+  {value="user@example.test, other@example.test", label="comma-separated recipients"},
+})
+
 -- Send body: shared by send-create (POST /api/sends) and
 -- send-create-file (POST /api/sends/file/v2)
 -- (src/api/core/sends.rs: SendData)
 -- ---------------------------------------------------------------------------
-local send_body = T.object({
+local send_schema = T.object({
   type           = T.number({ integer=true, min=0, max=1 }),  -- 0=text, 1=file
   key            = enc,
   name           = enc,
@@ -462,10 +499,9 @@ local send_body = T.object({
   notes          = nu_enc,
   fileLength     = T.nullable(T.number_or_string({ integer=true, min=0, max=536870912 })),
   id             = nu_uuid,
-  -- bw CLI v2026+: email notification list and send auth type
-  emails         = T.nullable(T.array(T.email(), { max=1000 })),
-  -- Vaultwarden 1.37.5 ignores this field and does not support email auth (0).
-  authType       = T.nullable(T.number({ integer=true, min=1, max=10 })),
+  emails         = T.nullable(send_emails),
+  -- 0=email, 1=password, 2=none. Vaultwarden 1.38.0 supports email Sends.
+  authType       = T.nullable(send_auth_type),
   text = T.nullable(T.object({
     text     = nu_enc,
     hidden   = nu_bool,
@@ -478,15 +514,30 @@ local send_body = T.object({
     sizeName = T.nullable(T.string({ max=32 })),
   })),
 }, { required = { type=true, key=true, name=true, deletionDate=true, disabled=true } })
+local function send_auth_consistency(v, path)
+  if v.authType == 0 then
+    if type(v.emails) ~= "string" or v.emails:match("^%s*$") then
+      return false, path .. ": email authentication requires a nonempty recipient string"
+    end
+  elseif type(v.emails) == "string" and not v.emails:match("^%s*$") then
+    return false, path .. ": recipients require email authentication"
+  end
+  return true
+end
+local send_valid_email_hint = {value={type=0, key="a", name="a", deletionDate="2026-12-31T00:00:00Z",
+  disabled=false, authType=0, emails="one@example.test", text={text="a"}}, label="email-restricted text Send"}
+local send_body = T.with_check(send_schema, send_auth_consistency, nil, {send_valid_email_hint})
 
 -- On create, password authentication requires a password value. An update can
 -- omit it to retain the existing password, which the WAF cannot inspect.
-local send_create_body = T.with_check(send_body, function(v, path)
+local send_create_body = T.with_check(send_schema, function(v, path)
+  local ok, err = send_auth_consistency(v, path)
+  if not ok then return false, err end
   if v.authType == 1 and type(v.password) ~= "string" then
     return false, path .. ".password: required for password authentication when creating a Send"
   end
   return true
-end)
+end, nil, {send_valid_email_hint})
 
 -- ---------------------------------------------------------------------------
 -- Shared auth-verification body: one of the two fields must be provided.
@@ -1068,6 +1119,8 @@ return {
         authRequest       = T.nullable(T.uuid()),
         send_id           = T.nullable(T.string({ max=128, match=[[^[A-Za-z0-9_-]*$]] })),
         password_hash_b64 = T.nullable(T.string({ max=256 })),
+        email             = T.nullable(T.email()),
+        otp               = T.nullable(T.string({ max=255, match=[[^[0-9]*$]] })),
         -- SSO / OIDC fields (grant_type="authorization_code")
         code              = T.nullable(T.string({ max=1024 })),
         code_verifier     = T.nullable(T.string({ max=256 })),

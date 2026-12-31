@@ -23,7 +23,7 @@ Subcommands:
   online-test-cli [--no-reset]
                          Run bw CLI live integration tests against the Docker stack
                          (--no-reset skips VW volume wipe and reuses existing account)
-  online-test-web        (not yet implemented)
+  online-test-web        Run isolated Vaultwarden web-client Send tests
   online-test-android    (not yet implemented)
   online-test-desktop    (not yet implemented)
   online-test-browser    (not yet implemented)
@@ -579,7 +579,11 @@ case "$1" in
 		bash "$(dirname "$0")/bw_test_live.sh" "$@"
 	;;
 
-	"online-test-web"|"online-test-android"|"online-test-desktop"|"online-test-browser")
+	"online-test-web")
+		bash "$(dirname "$0")/test/web/run.sh"
+	;;
+
+	"online-test-android"|"online-test-desktop"|"online-test-browser")
 		echo "  '$1' is not yet implemented."
 		exit 1
 	;;
