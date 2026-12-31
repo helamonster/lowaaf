@@ -2,7 +2,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 WEB_DIR="$ROOT/test/web"
-if [[ ! -d "$WEB_DIR/node_modules/playwright" ]]; then
+if [[ ! -d "$WEB_DIR/node_modules/playwright" || ! -d "$WEB_DIR/node_modules/@msgpack/msgpack" ]]; then
   echo "Install web-test dependencies first: npm ci --prefix test/web" >&2
   exit 1
 fi
@@ -18,8 +18,7 @@ cleanup() {
   local result=$?
   trap - EXIT
   if (( result != 0 )); then
-    echo "Web tests failed; recent test-server warnings:" >&2
-    "${COMPOSE[@]}" logs --tail 30 openresty vaultwarden >&2 || true
+    echo "Web tests failed; isolated test resources will be removed." >&2
   fi
   "${COMPOSE[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$LOWAAF_WEB_TMP"
@@ -42,4 +41,7 @@ done
 export LOWAAF_WEB_URL="https://localhost:$LOWAAF_WEB_PORT"
 BW_EMAIL=owner@example.test BW_PASSWORD='Local-Test-Password-2026!' BW_SERVER="$LOWAAF_WEB_URL" \
   node "$ROOT/docker/vaultwarden/register.js"
+BW_EMAIL=other@example.test BW_PASSWORD='Local-Test-Password-2026!' BW_SERVER="$LOWAAF_WEB_URL" \
+  node "$ROOT/docker/vaultwarden/register.js"
+node "$WEB_DIR/notifications.test.js"
 node "$WEB_DIR/send.test.js"

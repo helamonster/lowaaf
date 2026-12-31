@@ -11,6 +11,7 @@ services:
       DOMAIN: "https://localhost:${LOWAAF_WEB_PORT}"
       SIGNUPS_ALLOWED: "true"
       SIGNUPS_VERIFY: "false"
+      ENABLE_WEBSOCKET: "true"
       SMTP_HOST: mail
       SMTP_PORT: "1025"
       SMTP_SECURITY: "off"

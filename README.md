@@ -282,7 +282,7 @@ python3 test/vaultwarden_websocket.py
 VW_TEST_TOKEN_FILE=/path/to/test-access-token python3 test/vaultwarden_websocket.py
 ```
 
-The first command checks the anonymous hub on the HTTPS and HTTP test listeners. The second also checks the authenticated hub using a Vaultwarden access token read from a local file; use a disposable test account and protect the file as a credential. The test accepts the local stack's self-signed certificate. It checks HTTP upgrades, not SignalR messages, notification delivery, or mobile push.
+The first command checks the anonymous hub on the HTTPS and HTTP test listeners. The second also checks the authenticated hub using a Vaultwarden access token read from a local file; use a disposable test account and protect the file as a credential. The test accepts the local stack's self-signed certificate. This script checks HTTP upgrades only. The isolated web-client suite described below separately checks authenticated SignalR notification delivery; anonymous notifications and mobile push delivery are not covered by that suite.
 
 `python3 test/vaultwarden_device_keys_http.py` exercises trusted-device key updates and trust removal against the local stack. It creates a disposable account and uses synthetic key strings; it does not test an SSO client or cryptographic interoperability. The account remains in the test database.
 
@@ -312,7 +312,7 @@ The `--no-reset` option uses an existing test account and preserves the stack's 
 
 ### Web-client integration tests
 
-The web suite uses Playwright to exercise the Vaultwarden 1.38.0 web vault through LOWAAF. It checks unrestricted and password-protected text Sends; creating, updating, and opening email-restricted text Sends; invalid credentials and unlisted recipients; and uploading and downloading an email-restricted file Send. It also fails if a browser request is blocked by LOWAAF.
+The web suite uses Playwright to exercise the Vaultwarden 1.38.0 web vault through LOWAAF. It checks unrestricted and password-protected text Sends; creating, updating, and opening email-restricted text Sends; invalid credentials and unlisted recipients; and uploading and downloading an email-restricted file Send. It also opens separate authenticated web sessions, decodes SignalR notifications for item creation and update, verifies that the receiving client displays both changes without a manual reload, and checks that another account does not receive those item notifications during a short observation period. It fails if a browser request is blocked by LOWAAF.
 
 Requirements are Docker with Compose, Node.js and npm, Python 3, OpenSSL, curl, and a Chromium browser. Install the pinned Node dependency and a Playwright browser once:
 
