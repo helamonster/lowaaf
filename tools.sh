@@ -22,7 +22,7 @@ Subcommands:
   online-test-cli [--no-reset]
                          Run bw CLI live integration tests against the Docker stack
                          (--no-reset skips VW volume wipe and reuses existing account)
-  online-test-web        Run isolated Vaultwarden web-client Send and notification tests
+  online-test-web        Run isolated Vaultwarden web-client vault, Send, and notification tests
   vaultwarden-release-check
                          Run the Vaultwarden release checks on a disposable stack.
                          Missing checks are reported as skipped and cause a nonzero exit.

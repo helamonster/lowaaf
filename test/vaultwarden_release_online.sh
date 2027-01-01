@@ -59,9 +59,11 @@ else
 fi
 if [[ -d test/web/node_modules/playwright && -d test/web/node_modules/@msgpack/msgpack ]] && \
   node -e 'const fs=require("fs"); const p=process.env.CHROME_EXECUTABLE_PATH || require("./test/web/node_modules/playwright").chromium.executablePath(); fs.accessSync(p,fs.constants.X_OK)' >/dev/null 2>&1; then
+  release_run web-vault node test/web/vault.test.js
   release_run web-notifications node test/web/notifications.test.js
   release_run web-sends node test/web/send.test.js
 else
+  release_skip web-vault 'install web dependencies and a Chromium browser (see README)'
   release_skip web-notifications 'install web dependencies and a Chromium browser (see README)'
   release_skip web-sends 'install web dependencies and a Chromium browser (see README)'
 fi
