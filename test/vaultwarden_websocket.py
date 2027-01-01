@@ -42,16 +42,18 @@ def check_upgrade(path, *, port=8443, tls=True):
         raise RuntimeError(f"WebSocket upgrade failed: {status.decode('ascii', 'replace')}")
 
 
-check_upgrade("/notifications/anonymous-hub?token=" + str(uuid.uuid4()))
+https_port = int(os.environ.get("VW_TEST_HTTPS_PORT", "8443"))
+http_port = int(os.environ.get("VW_TEST_HTTP_PORT", "8888"))
+check_upgrade("/notifications/anonymous-hub?token=" + str(uuid.uuid4()), port=https_port)
 print("Anonymous notification WebSocket upgrade passed")
-check_upgrade("/notifications/anonymous-hub?token=" + str(uuid.uuid4()), port=8888, tls=False)
+check_upgrade("/notifications/anonymous-hub?token=" + str(uuid.uuid4()), port=http_port, tls=False)
 print("Anonymous notification WebSocket upgrade passed on HTTP test listener")
 
 if token_file := os.environ.get("VW_TEST_TOKEN_FILE"):
     token = Path(token_file).read_text().strip()
     if not token:
         raise RuntimeError("The token file is empty")
-    check_upgrade("/notifications/hub?access_token=" + urllib.parse.quote(token, safe=""))
+    check_upgrade("/notifications/hub?access_token=" + urllib.parse.quote(token, safe=""), port=https_port)
     print("Authenticated notification WebSocket upgrade passed")
 else:
     print("Authenticated upgrade skipped: VW_TEST_TOKEN_FILE is not set")

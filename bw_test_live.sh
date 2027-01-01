@@ -7,6 +7,8 @@
 #   bash bw_test_live.sh            # wipes VW volume, registers fresh account, runs tests
 #   bash bw_test_live.sh --no-reset # skip volume wipe, reuse existing account (faster)
 #   VW_TEST_EMAIL and VW_TEST_PASSWORD select the account for either mode.
+#   BW_TEST_SERVER and BW_TEST_COMPOSE_FILE select an alternate local test stack;
+#   COMPOSE_PROJECT_NAME selects its Compose project.
 #   Reset runs `docker compose down -v`, removing all volumes in the main stack.
 #
 # Pre-requisites:
@@ -15,10 +17,10 @@
 #   • node in PATH
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COMPOSE_FILE="$SCRIPT_DIR/docker/docker-compose.yml"
+COMPOSE_FILE="${BW_TEST_COMPOSE_FILE:-$SCRIPT_DIR/docker/docker-compose.yml}"
 REGISTER_JS="$SCRIPT_DIR/docker/vaultwarden/register.js"
 
-SERVER="https://localhost:8443"
+SERVER="${BW_TEST_SERVER:-https://localhost:8443}"
 EMAIL="${VW_TEST_EMAIL:-waftest@example.com}"
 PASSWORD="${VW_TEST_PASSWORD:-WafTest1234!}"
 DATA_DIR="$(mktemp -d /tmp/bw-live-test-XXXXXX)"
@@ -93,7 +95,16 @@ fi
 echo "  Up."
 
 # Record the nginx log offset so we only check WAF entries from this run.
-LOG_OFFSET=$(docker compose -f "$COMPOSE_FILE" logs --no-log-prefix openresty 2>/dev/null | wc -l || echo 0)
+if ! INITIAL_LOGS=$(set -o pipefail; docker compose -f "$COMPOSE_FILE" logs --no-log-prefix openresty 2>/dev/null | tr -d '\000'); then
+  echo 'ERROR: Cannot read the OpenResty log; WAF denials could not be checked.' >&2
+  exit 1
+fi
+if [[ -n "$INITIAL_LOGS" ]]; then
+  LOG_OFFSET=$(printf '%s\n' "$INITIAL_LOGS" | wc -l)
+else
+  LOG_OFFSET=0
+fi
+unset INITIAL_LOGS
 
 # ── optional volume reset ─────────────────────────────────────────────────────
 
@@ -389,20 +400,25 @@ fi
 
 section "WAF"
 
-ALL_LOGS=$(docker compose -f "$COMPOSE_FILE" logs --no-log-prefix openresty 2>/dev/null | tr -d '\000' || echo "")
-NEW_LOGS=$(printf '%s' "$ALL_LOGS" | tail -n +"$((LOG_OFFSET + 1))")
+if ALL_LOGS=$(set -o pipefail; docker compose -f "$COMPOSE_FILE" logs --no-log-prefix openresty 2>/dev/null | tr -d '\000'); then
+  NEW_LOGS=$(printf '%s\n' "$ALL_LOGS" | tail -n +"$((LOG_OFFSET + 1))")
 
-BLOCKS=$(printf '%s' "$NEW_LOGS" | grep -cE 'deny\(\): \[waf:vaultwarden\]' 2>/dev/null || true)
-DENIALS=$(printf '%s' "$NEW_LOGS" | grep -c 'HTTP/1\.[01]" 4[0-9][0-9]' 2>/dev/null || true)
+  BLOCKS=$(printf '%s' "$NEW_LOGS" | grep -cE 'deny\(\): \[waf:vaultwarden\]' 2>/dev/null || true)
+  DENIALS=$(printf '%s' "$NEW_LOGS" | grep -c 'HTTP/1\.[01]" 4[0-9][0-9]' 2>/dev/null || true)
+  TOTAL_REQ=$(printf '%s' "$NEW_LOGS" | grep -c '"[A-Z]* /' 2>/dev/null || true)
 
-if [[ "$BLOCKS" -eq 0 ]]; then ok "zero WAF blocks"
+  if [[ "$TOTAL_REQ" -eq 0 ]]; then
+    fail "WAF log coverage" "no proxied requests appeared in the OpenResty log"
+  elif [[ "$BLOCKS" -eq 0 ]]; then
+    ok "zero WAF blocks"
+  else
+    fail "WAF blocks detected" "$BLOCKS"
+    printf '%s' "$NEW_LOGS" | grep -E 'deny\(\): \[waf:vaultwarden\]' | sed 's/^/    /'
+  fi
+  printf "  %s requests proxied, %s 4xx responses\n" "$TOTAL_REQ" "$DENIALS"
 else
-  fail "WAF blocks detected" "$BLOCKS"
-  printf '%s' "$NEW_LOGS" | grep -E 'deny\(\): \[waf:vaultwarden\]' | sed 's/^/    /'
+  fail "WAF log read" "could not read the OpenResty log"
 fi
-
-TOTAL_REQ=$(printf '%s' "$NEW_LOGS" | grep -c '"[A-Z]* /' 2>/dev/null || true)
-printf "  %s requests proxied, %s 4xx responses\n" "$TOTAL_REQ" "$DENIALS"
 
 # ── summary ───────────────────────────────────────────────────────────────────
 

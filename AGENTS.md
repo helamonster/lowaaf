@@ -108,6 +108,8 @@ Route fields all support **singular or plural aliases** (`method`/`methods`, `pa
 
 `bash tools.sh offline-test [app]` runs the mock-based suite, and `bash tools.sh online-test-full [app]` runs against the Docker stack. See `README.md` and `bash tools.sh` for setup and command details.
 
+`bash tools.sh vaultwarden-release-check` runs the Vaultwarden release verification workflow with a separate disposable Docker stack. Its summary treats missing or skipped checks as incomplete and returns nonzero. It invokes the CLI integration test with `--no-reset` and does not reset the regular test stack.
+
 `bash tools.sh docker-test-up vaultwarden` starts only Vaultwarden and OpenResty in the regular test stack; omit the argument to start all applications. `bash tools.sh docker-test-down vaultwarden` removes only those two containers and retains their volumes. `bash test/docker_vaultwarden_only.sh` checks startup without optional backends and their later DNS resolution in an isolated Docker project.
 
 `bash test/repeated_http.sh` runs the repeated-parameter integration checks against a temporary local OpenResty process; it does not require the Docker stack.

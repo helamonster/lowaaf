@@ -12,6 +12,14 @@ services:
       SIGNUPS_ALLOWED: "true"
       SIGNUPS_VERIFY: "false"
       ENABLE_WEBSOCKET: "true"
+      # Avoid live external icon fetches and their network-dependent timeouts.
+      DISABLE_ICON_DOWNLOAD: "true"
+      # The generated policy replay sends thousands of synthetic requests from
+      # one IP; keep the backend limits from exhausting later test workflows.
+      LOGIN_RATELIMIT_SECONDS: "1"
+      LOGIN_RATELIMIT_MAX_BURST: "65535"
+      UNAUTHENTICATED_RATELIMIT_SECONDS: "1"
+      UNAUTHENTICATED_RATELIMIT_MAX_BURST: "65535"
       SMTP_HOST: mail
       SMTP_PORT: "1025"
       SMTP_SECURITY: "off"
@@ -21,7 +29,9 @@ services:
     depends_on: [mail]
   openresty:
     image: openresty/openresty:1.31.1.1-alpine
-    ports: ["127.0.0.1:${LOWAAF_WEB_PORT}:443"]
+    ports:
+      - "127.0.0.1:${LOWAAF_WEB_PORT}:443"
+      - "127.0.0.1:${LOWAAF_WEB_HTTP_PORT}:8888"
     volumes:
       - ../../rootfs/etc/openresty/waf:/etc/openresty/waf:ro
       - ./nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro

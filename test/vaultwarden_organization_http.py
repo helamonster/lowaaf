@@ -4,16 +4,21 @@
 Creates two accounts and an organization containing synthetic key and cipher
 values. The organization is deleted in a finally block; the accounts remain.
 This tests backend workflows and authorization, not client encryption or UI.
+Set VW_TEST_BASE for a different local stack. SMTP-enabled stacks also need
+VW_TEST_MAIL_DIR pointing to their captured test emails.
 """
-import base64, hashlib, json, os, ssl, subprocess, urllib.error, urllib.request, uuid
+import base64, hashlib, json, os, re, ssl, subprocess, time, urllib.error, urllib.parse, urllib.request, uuid
+from email import policy
+from email.parser import BytesParser
+from email.utils import getaddresses
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
-base='https://localhost:8443'; ctx=ssl._create_unverified_context()  # Local self-signed certificate.
+base=os.environ.get('VW_TEST_BASE','https://localhost:8443'); ctx=ssl._create_unverified_context()  # Local self-signed certificate.
 password='WafTest1234!'
 def account(label):
     email=f'lowaaf-org-{label}-{uuid.uuid4().hex}@example.test'
-    env=os.environ.copy(); env.update(BW_EMAIL=email, BW_PASSWORD=password, BW_TOLERATE_EXISTING='1')
+    env=os.environ.copy(); env.update(BW_EMAIL=email, BW_PASSWORD=password, BW_TOLERATE_EXISTING='1', BW_SERVER=base)
     token=subprocess.run(['node',str(ROOT/'docker/vaultwarden/register.js')],env=env,check=True,text=True,stdout=subprocess.PIPE).stdout.strip()
     return email,token
 def request(token,method,path,body=None):
@@ -31,6 +36,31 @@ def call(token,method,path,body=None):
     assert status in (200,204), (method,path,status)
     return obj
 
+def invitation_token(email, orgid, memberid):
+    """Read the invite for this disposable account from the local SMTP sink."""
+    maildir=os.environ.get('VW_TEST_MAIL_DIR')
+    if not maildir:
+        raise RuntimeError('SMTP-enabled invitations require VW_TEST_MAIL_DIR pointing to the local capture directory')
+    deadline=time.monotonic()+15
+    while time.monotonic()<deadline:
+        for path in Path(maildir).glob('*.eml'):
+            message=BytesParser(policy=policy.default).parsebytes(path.read_bytes())
+            recipients=[value.lower() for _,value in getaddresses(message.get_all('to', []))]
+            if email.lower() not in recipients:
+                continue
+            part=message.get_body(preferencelist=('plain',))
+            if not part:
+                continue
+            for url in re.findall(r'https?://[^\s<>]+',part.get_content()):
+                fragment=urllib.parse.urlsplit(url).fragment
+                if '?' not in fragment:
+                    continue
+                query=urllib.parse.parse_qs(fragment.split('?',1)[1])
+                if query.get('organizationId')==[orgid] and query.get('organizationUserId')==[memberid] and query.get('token'):
+                    return query['token'][0]
+        time.sleep(0.2)
+    raise RuntimeError('Invitation for the disposable member was not captured')
+
 owner_email,owner=account('owner');member_email,member=account('member')
 orgid=None
 try:
@@ -41,7 +71,10 @@ try:
     print('created disposable organization',flush=True)
     call(owner,'POST',baseorg+'/users/invite',{'emails':[member_email],'groups':[],'type':2,'collections':[]})
     members=call(owner,'GET',baseorg+'/users')['data']
-    mid=next(m['id'] for m in members if m.get('email')==member_email)
+    membership=next(m for m in members if m.get('email')==member_email)
+    mid=membership['id']
+    if membership['status']==0:  # SMTP-enabled servers require explicit acceptance.
+        call(member,'POST',baseorg+'/users/'+mid+'/accept',{'token':invitation_token(member_email,orgid,mid)})
     call(owner,'POST',baseorg+'/users/'+mid+'/confirm',{'key':'test-member-key'})
     assert call(member,'GET','/api/ciphers/organization-details/assigned?organizationId='+orgid)['object']=='list'
     print('invited and confirmed member',flush=True)

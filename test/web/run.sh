@@ -2,7 +2,12 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 WEB_DIR="$ROOT/test/web"
-if [[ ! -d "$WEB_DIR/node_modules/playwright" || ! -d "$WEB_DIR/node_modules/@msgpack/msgpack" ]]; then
+MODE=${1:-web}
+if [[ "$MODE" != web && "$MODE" != --release-check ]] || (( $# > 1 )); then
+  echo "Usage: bash test/web/run.sh [--release-check]" >&2
+  exit 2
+fi
+if [[ "$MODE" == web && ( ! -d "$WEB_DIR/node_modules/playwright" || ! -d "$WEB_DIR/node_modules/@msgpack/msgpack" ) ]]; then
   echo "Install web-test dependencies first: npm ci --prefix test/web" >&2
   exit 1
 fi
@@ -12,7 +17,31 @@ done
 export LOWAAF_WEB_TMP
 LOWAAF_WEB_TMP=$(mktemp -d "${TMPDIR:-/tmp}/lowaaf-web.XXXXXXXX")
 export LOWAAF_WEB_PORT=${LOWAAF_WEB_PORT:-$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')}
+export LOWAAF_WEB_HTTP_PORT=${LOWAAF_WEB_HTTP_PORT:-$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')}
+if [[ "$LOWAAF_WEB_PORT" == "$LOWAAF_WEB_HTTP_PORT" ]]; then
+  echo 'The HTTPS and HTTP test ports must differ.' >&2
+  rm -rf "$LOWAAF_WEB_TMP"
+  exit 1
+fi
 PROJECT="lowaaf-web-$(basename "$LOWAAF_WEB_TMP" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')"
+if ! existing=$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT") ||
+   ! existing_volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT") ||
+   ! existing_networks=$(docker network ls -q --filter "label=com.docker.compose.project=$PROJECT"); then
+  echo 'Cannot inspect Docker for existing test resources.' >&2
+  rm -rf "$LOWAAF_WEB_TMP"
+  exit 1
+fi
+existing+="$existing_volumes$existing_networks"
+if docker volume inspect "${PROJECT}_vault-data" >/dev/null 2>&1 ||
+   docker network inspect "${PROJECT}_default" >/dev/null 2>&1; then
+  existing+=exact-name-match
+fi
+if [[ -n "$existing" ]]; then
+  echo 'Refusing to reuse an existing Docker Compose project.' >&2
+  rm -rf "$LOWAAF_WEB_TMP"
+  exit 1
+fi
+export COMPOSE_PROJECT_NAME="$PROJECT"
 COMPOSE=(docker compose -p "$PROJECT" -f "$WEB_DIR/compose.yml")
 cleanup() {
   local result=$?
@@ -20,8 +49,14 @@ cleanup() {
   if (( result != 0 )); then
     echo "Web tests failed; isolated test resources will be removed." >&2
   fi
-  "${COMPOSE[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
-  rm -rf "$LOWAAF_WEB_TMP"
+  if ! "${COMPOSE[@]}" down --volumes --remove-orphans >/dev/null 2>&1; then
+    echo "Failed to remove isolated Docker resources for project $PROJECT." >&2
+    if (( result == 0 )); then result=1; fi
+  fi
+  if ! rm -rf "$LOWAAF_WEB_TMP"; then
+    echo "Failed to remove isolated temporary files at $LOWAAF_WEB_TMP." >&2
+    if (( result == 0 )); then result=1; fi
+  fi
   exit "$result"
 }
 trap cleanup EXIT
@@ -39,6 +74,10 @@ for ((i=0; i<120; i++)); do
   sleep 1
 done
 export LOWAAF_WEB_URL="https://localhost:$LOWAAF_WEB_PORT"
+if [[ "$MODE" == --release-check ]]; then
+  bash "$ROOT/test/vaultwarden_release_online.sh"
+  exit $?
+fi
 BW_EMAIL=owner@example.test BW_PASSWORD='Local-Test-Password-2026!' BW_SERVER="$LOWAAF_WEB_URL" \
   node "$ROOT/docker/vaultwarden/register.js"
 BW_EMAIL=other@example.test BW_PASSWORD='Local-Test-Password-2026!' BW_SERVER="$LOWAAF_WEB_URL" \

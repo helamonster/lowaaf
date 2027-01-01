@@ -7,7 +7,7 @@ This does not test encryption or a real client's ability to decrypt an item.
 """
 import json, os, ssl, urllib.request, urllib.error
 
-base = 'https://localhost:8443'
+base = os.environ.get('VW_TEST_BASE', 'https://localhost:8443')
 token_file = os.environ['VW_TEST_TOKEN_FILE']
 with open(token_file, encoding='utf-8') as token_input:
     token = token_input.read().strip()

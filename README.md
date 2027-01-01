@@ -299,7 +299,7 @@ The first command checks the anonymous hub on the HTTPS and HTTP test listeners.
 
 `python3 test/vaultwarden_android_aliases_http.py` checks Android-style account-key and bulk-share field aliases against the local stack. It creates a disposable account and checks backend responses without changing its keys or sharing ciphers; it does not exercise the full Android workflows.
 
-`python3 test/vaultwarden_organization_http.py` checks organization membership, shared-folder and key routes with two disposable accounts and synthetic key and item values. It deletes the test organization but leaves the accounts in the local test database; it does not test client encryption or the organization UI.
+`python3 test/vaultwarden_organization_http.py` checks organization membership, shared-folder and key routes with two disposable accounts and synthetic key and item values. It deletes the test organization but leaves the accounts in the local test database; it does not test client encryption or the organization UI. For an SMTP-enabled disposable stack, set `VW_TEST_MAIL_DIR` to its captured email directory so the test can accept the member invitation. The focused HTTP tests accept `VW_TEST_BASE` to target a different local stack.
 
 The Vaultwarden policy targets 1.38.0 and enables support for the newer cipher `data` format by default. Vaultwarden 1.37.5 does not preserve this field and can discard its contents; do not use the enabled V2 policy with that version. On 1.38.0, the bundled web vault registered a V2 account, created and updated a login item, and decrypted it after logout and sync through LOWAAF in block mode. The [Android 2026.12.0 audit notes](notes/apps/vaultwarden/android-2026.12.0-audit.md) describe the 1.37.5 findings; the [initial 1.38.0 review](notes/apps/vaultwarden/1.38.0-compatibility-review.md) lists remaining work.
 
@@ -319,7 +319,21 @@ A smaller set of end-to-end tests using the `bw` CLI client exercises Vaultwarde
 bash tools.sh online-test-cli --no-reset
 ```
 
-The `--no-reset` option uses an existing test account and preserves the stack's volumes. Set `VW_TEST_EMAIL` and `VW_TEST_PASSWORD` to select that account; defaults are provided for the test stack. Without `--no-reset`, the script runs `docker compose down -v` and removes the Compose stack's volumes, including the test databases.
+The `--no-reset` option uses an existing test account and preserves the stack's volumes. Set `VW_TEST_EMAIL` and `VW_TEST_PASSWORD` to select that account; defaults are provided for the test stack. Without `--no-reset`, the script runs `docker compose down -v` and removes the Compose stack's volumes, including the test databases. The check fails if it cannot read the OpenResty log or cannot find proxied requests in it, rather than claiming that no WAF blocks occurred.
+
+### Vaultwarden release check
+
+Run the Vaultwarden verification workflow from the repository root:
+
+```bash
+bash tools.sh vaultwarden-release-check
+```
+
+It runs the Vaultwarden offline suite, repeated-parameter HTTP checks, and the isolated Vaultwarden-only proxy regression. It then starts a separate disposable Vaultwarden 1.38.0/OpenResty stack for authenticated online policy tests, WebSocket upgrades, V2 persistence, device trust, Android request aliases, organization operations, the Bitwarden CLI, and the web-client Send and notification tests. It uses synthetic data and disposable accounts, invokes the CLI test with `--no-reset`, and removes the isolated stacks and their volumes afterward. It does not reset the regular test stack. The isolated backend disables external icon downloads and raises its login and unauthenticated-request rate limits so the generated test traffic does not exhaust them; this workflow does not verify those backend limits or external icon fetching.
+
+The workflow prints each check as it starts and summarizes its output when it finishes; the generated suites and CLI tests can take several minutes. The final summary reports each check as `PASS`, `FAIL`, or `SKIP`. A failure **or a skip** produces a nonzero exit status, so an incomplete run cannot be mistaken for a complete release check. In particular, the online policy runner must authenticate and report zero skipped cases. The generated policy checks exercise declared routes; they cannot establish that all routes and client workflows are covered.
+
+For the complete run, install Docker with Compose 2.24.4 or newer, OpenResty (`resty` and `openresty`), Node.js 18 or newer and npm, Python 3, curl, ripgrep (`rg`), OpenSSL, the Bitwarden CLI (`bw`), and the web-test dependencies and Chromium browser described below. The stack requires locally available or pullable images. The command does not install dependencies. When Chromium is installed outside Playwright, set `CHROME_EXECUTABLE_PATH` as shown below. To select local test ports, set `LOWAAF_WEB_PORT` and `LOWAAF_WEB_HTTP_PORT`; otherwise the workflow chooses them automatically.
 
 ### Web-client integration tests
 
@@ -352,7 +366,8 @@ The command creates a separate temporary Compose project, Vaultwarden database, 
 | `offline-test [app]` | Run WAF unit tests via `resty` (mock, no Docker) |
 | `online-test-full [app]` | Live HTTP replay of the full test suite against Docker |
 | `online-test-cli [--no-reset]` | `bw` CLI integration tests against Docker |
-| `online-test-web` | Isolated Vaultwarden web-client Send tests |
+| `online-test-web` | Isolated Vaultwarden web-client Send and notification tests |
+| `vaultwarden-release-check` | Run the Vaultwarden verification workflow on an isolated stack |
 | `docker-test-up [vaultwarden\|all]` | Start Vaultwarden and OpenResty only, or all test apps (default) |
 | `docker-test-down [vaultwarden\|all]` | Remove the Vaultwarden/OpenResty containers only, or the full test stack (default); keep volumes |
 | `docker-test-reload` | Reload OpenResty in-container (picks up WAF code changes without restart) |

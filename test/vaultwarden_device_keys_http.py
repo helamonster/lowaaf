@@ -17,9 +17,9 @@ import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parent.parent
-BASE = "https://localhost:8443"
+BASE = os.environ.get("VW_TEST_BASE", "https://localhost:8443")
 env = os.environ.copy()
-env.update(BW_EMAIL=f"lowaaf-device-{uuid.uuid4().hex}@example.test", BW_TOLERATE_EXISTING="1")
+env.update(BW_EMAIL=f"lowaaf-device-{uuid.uuid4().hex}@example.test", BW_TOLERATE_EXISTING="1", BW_SERVER=BASE)
 token = subprocess.run(
     ["node", str(ROOT / "docker/vaultwarden/register.js")], env=env,
     check=True, text=True, stdout=subprocess.PIPE,
