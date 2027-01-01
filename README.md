@@ -268,12 +268,23 @@ An earlier offline run covered **2,108 routes and 209,674 cases** across all fou
 The local Vaultwarden 1.38.0 service enables WebSocket notifications and the experimental `pm-32009-new-item-types` client flag for testing bank account, driver's license, and passport items. The WAF policy accepts their request schemas; validate the complete workflows with real clients. The local proxy forwards both notification hubs to Vaultwarden's main HTTP port and passes the WebSocket upgrade headers.
 
 ```bash
-bash tools.sh docker-test-up          # start the local application test stack
+bash tools.sh docker-test-up vaultwarden  # start only Vaultwarden and OpenResty
 bash tools.sh online-test-full vaultwarden  # Vaultwarden over HTTPS, port 8443
+bash tools.sh docker-test-down vaultwarden  # remove those containers; keep volumes
+```
+
+The Vaultwarden-only command does not build or start MediaWiki, Gitea, or Jellyfin. Their proxy listeners remain configured but return an upstream error while their backends are unavailable. Optional backends are resolved at request time, so they can be started later without restarting OpenResty. Stopping the Vaultwarden-only stack also stops the shared OpenResty proxy, but leaves the other application containers and all named volumes intact.
+
+To run tests for all applications instead:
+
+```bash
+bash tools.sh docker-test-up          # start the full local application test stack
 bash tools.sh online-test-full mediawiki  # real MediaWiki backend, port 8889
 bash tools.sh online-test-full gitea      # real Gitea backend, port 8890
 bash tools.sh docker-test-down
 ```
+
+Online tests use `curl` to check that the selected backend is running and reachable before replaying requests; a missing backend cannot be counted as a passing WAF test. `bash test/docker_vaultwarden_only.sh` exercises the Vaultwarden-only startup and optional backend resolution using an isolated temporary stack and test stubs. This regression test requires Docker Compose 2.24.4 or newer for its temporary port overrides.
 
 To check notification WebSocket upgrades through LOWAAF while the stack is running:
 
@@ -342,8 +353,8 @@ The command creates a separate temporary Compose project, Vaultwarden database, 
 | `online-test-full [app]` | Live HTTP replay of the full test suite against Docker |
 | `online-test-cli [--no-reset]` | `bw` CLI integration tests against Docker |
 | `online-test-web` | Isolated Vaultwarden web-client Send tests |
-| `docker-test-up` | Start the OpenResty, Vaultwarden, MediaWiki, Gitea, and Jellyfin Docker test services |
-| `docker-test-down` | Stop the Docker stack |
+| `docker-test-up [vaultwarden\|all]` | Start Vaultwarden and OpenResty only, or all test apps (default) |
+| `docker-test-down [vaultwarden\|all]` | Remove the Vaultwarden/OpenResty containers only, or the full test stack (default); keep volumes |
 | `docker-test-reload` | Reload OpenResty in-container (picks up WAF code changes without restart) |
 | `docker-test-logs [service]` | Tail logs from a stack service (default: WAF deny/warn/error lines) |
 | `diff` | Diff WAF sources against the deployed copy in `/etc/openresty/waf/` |

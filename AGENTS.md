@@ -108,6 +108,8 @@ Route fields all support **singular or plural aliases** (`method`/`methods`, `pa
 
 `bash tools.sh offline-test [app]` runs the mock-based suite, and `bash tools.sh online-test-full [app]` runs against the Docker stack. See `README.md` and `bash tools.sh` for setup and command details.
 
+`bash tools.sh docker-test-up vaultwarden` starts only Vaultwarden and OpenResty in the regular test stack; omit the argument to start all applications. `bash tools.sh docker-test-down vaultwarden` removes only those two containers and retains their volumes. `bash test/docker_vaultwarden_only.sh` checks startup without optional backends and their later DNS resolution in an isolated Docker project.
+
 `bash test/repeated_http.sh` runs the repeated-parameter integration checks against a temporary local OpenResty process; it does not require the Docker stack.
 
 `python3 test/vaultwarden_websocket.py` checks anonymous Vaultwarden notification WebSocket upgrades through the local stack. Set `VW_TEST_TOKEN_FILE` to a file containing a test access token to also check the authenticated hub. This checks upgrades only, not notification delivery.

@@ -17,9 +17,8 @@ Subcommands:
                          8889), gitea (port 8890), and jellyfin (port 8892) in turn -
                          the only apps with a real backend wired into the stack (see
                          docker/mediawiki/, docker/gitea/, docker/jellyfin/) - plus a
-                         summary table. Any other app name
-                         silently falls back to the vaultwarden backend (no real
-                         backend wired up for it yet). Docker stack must be running.
+                         summary table. Other apps have no online backend configured.
+                         The selected backend and OpenResty must be running.
   online-test-cli [--no-reset]
                          Run bw CLI live integration tests against the Docker stack
                          (--no-reset skips VW volume wipe and reuses existing account)
@@ -28,12 +27,15 @@ Subcommands:
   online-test-desktop    (not yet implemented)
   online-test-browser    (not yet implemented)
 
-  docker-test-up         Start the local OpenResty + Vaultwarden + MediaWiki Docker test
-                         stack. First run builds the mediawiki image and extracts +
+  docker-test-up [vaultwarden|all]
+                         Start all test apps (default), or only OpenResty and Vaultwarden.
+                         The first all-app run builds the mediawiki image and extracts +
                          installs MediaWiki (~1-2 min); later runs reuse the same volume.
                          Configurable: MEDIAWIKI_TARBALL, MW_SERVER, MW_SITE_NAME,
                          MW_ADMIN_USER, MW_ADMIN_PASS (see docker/docker-compose.yml).
-  docker-test-down       Stop the Docker test stack
+  docker-test-down [vaultwarden|all]
+                         Remove the Vaultwarden/OpenResty containers only, or the
+                         full test stack (default); named volumes are retained.
   docker-test-reload     Restart OpenResty inside the container (picks up WAF code changes
                          AND nginx.conf changes - plain `-s reload` doesn't reliably pick
                          up the latter in this image)
@@ -333,6 +335,11 @@ case "$1" in
 	# up changes to either.
 
 	"docker-test-up")
+		TARGET="${2:-all}"
+		if [ "$#" -gt 2 ] || { [ "$TARGET" != "all" ] && [ "$TARGET" != "vaultwarden" ]; }; then
+			echo "Usage: bash tools.sh docker-test-up [vaultwarden|all]" >&2
+			exit 2
+		fi
 		# docker/certs is gitignored (self-signed, host-specific, no reason to
 		# track it) but docker-compose.yml bind-mounts it into openresty and
 		# nginx.conf's :443 server block hard-requires cert.pem/key.pem to
@@ -345,18 +352,22 @@ case "$1" in
 				-keyout docker/certs/key.pem -out docker/certs/cert.pem \
 				-days 3650 -subj "/CN=localhost" 2>/dev/null
 		fi
+		if [ "$TARGET" = "vaultwarden" ]; then
+			docker compose -f docker/docker-compose.yml up -d vaultwarden openresty || exit 1
+			echo "Vaultwarden web vault: https://localhost:8443"
+			echo "WAF logs: ./tools.sh docker-test-logs [service]"
+			exit 0
+		fi
 
 		# gitea and jellyfin each live in their own compose file
 		# (docker/gitea/docker-compose.yml, docker/jellyfin/docker-compose.yml)
 		# rather than being folded into the main one, joined to the main
-		# stack's "waf-test" network as external - brought up first so each
-		# container (and its network attachment/DNS name) exists before
-		# openresty starts, since a plain `proxy_pass http://gitea:3000` (or
-		# http://jellyfin:8096) resolves the hostname at config-load time,
-		# not per-request.
-		docker compose -f docker/gitea/docker-compose.yml up -d
-		docker compose -f docker/jellyfin/docker-compose.yml up -d
-		docker compose -f docker/docker-compose.yml up -d
+		# stack's "waf-test" network as external. Let the main Compose
+		# project create its network before starting those projects.
+		docker compose -f docker/docker-compose.yml up -d vaultwarden || exit 1
+		docker compose -f docker/gitea/docker-compose.yml up -d || exit 1
+		docker compose -f docker/jellyfin/docker-compose.yml up -d || exit 1
+		docker compose -f docker/docker-compose.yml up -d || exit 1
 
 		# Unattended boot (GITEA__security__INSTALL_LOCK=true) skips the web
 		# installer entirely but still needs one CLI call to create a test
@@ -388,9 +399,19 @@ case "$1" in
 	;;
 
 	"docker-test-down")
-		docker compose -f docker/docker-compose.yml down
-		docker compose -f docker/gitea/docker-compose.yml down
-		docker compose -f docker/jellyfin/docker-compose.yml down
+		TARGET="${2:-all}"
+		if [ "$#" -gt 2 ] || { [ "$TARGET" != "all" ] && [ "$TARGET" != "vaultwarden" ]; }; then
+			echo "Usage: bash tools.sh docker-test-down [vaultwarden|all]" >&2
+			exit 2
+		fi
+		if [ "$TARGET" = "vaultwarden" ]; then
+			docker compose -f docker/docker-compose.yml stop openresty vaultwarden || exit 1
+			docker compose -f docker/docker-compose.yml rm -f openresty vaultwarden || exit 1
+		else
+			docker compose -f docker/gitea/docker-compose.yml down || exit 1
+			docker compose -f docker/jellyfin/docker-compose.yml down || exit 1
+			docker compose -f docker/docker-compose.yml down || exit 1
+		fi
 	;;
 
 	"docker-test-reload")
@@ -501,11 +522,7 @@ case "$1" in
 		#   expected until later phases widen coverage.
 		# Port 8892: jellyfin, with a real Jellyfin backend - see
 		#   docker/jellyfin/ (its own compose file, same external-network
-		#   pattern as gitea). Any app name not explicitly listed here falls
-		#   through to the plain-HTTP :8888 vaultwarden listener, which
-		#   silently tests the wrong app against the wrong backend - add a
-		#   case here whenever a new app gets a real backend wired into the
-		#   stack.
+		#   pattern as gitea). Backends not listed here are rejected below.
 		_default_base_for_app() {
 			case "$1" in
 				vaultwarden) echo "https://localhost:8443" ;;
@@ -522,6 +539,47 @@ case "$1" in
 			echo "ERROR: Docker stack not running. Start it first:"
 			echo "  bash tools.sh docker-test-up"
 			exit 1
+		fi
+
+		# A missing upstream can still produce a non-WAF 502, which the
+		# generated runner would otherwise count as an allowed request.
+		if ! command -v curl >/dev/null 2>&1; then
+			echo "ERROR: curl is required to check online backend readiness." >&2
+			exit 1
+		fi
+		_check_online_backend() {
+			local backend="$1" running="" base path attempt
+			case "$backend" in
+				vaultwarden|mediawiki)
+					running="$($COMPOSE ps --status running -q "$backend" 2>/dev/null)" ;;
+				gitea|jellyfin)
+					running="$(docker inspect -f '{{.State.Running}}' "$backend" 2>/dev/null)"
+					[ "$running" = true ] || running="" ;;
+				*) echo "ERROR: No online backend configured for '$backend'." >&2; return 1 ;;
+			esac
+			if [ -z "$running" ]; then
+				echo "ERROR: The $backend test backend is not running. Start the appropriate test stack first." >&2
+				return 1
+			fi
+			base="$(_default_base_for_app "$backend")"
+			if [ -n "$APP" ] && [ "$APP" != all ]; then base="${WAF_HTTP_BASE:-$base}"; fi
+			case "$backend" in
+				vaultwarden) path=/api/config ;;
+				mediawiki) path='/api.php?action=query&meta=siteinfo&format=json' ;;
+				gitea) path=/api/v1/version ;;
+				jellyfin) path=/System/Info/Public ;;
+			esac
+			for attempt in 1 2 3 4 5; do
+				if curl -ksSf -A 'Mozilla/5.0' --max-time 5 -o /dev/null "$base$path"; then return 0; fi
+				[ "$attempt" = 5 ] || sleep 2
+			done
+			echo "ERROR: The $backend test backend is not reachable through OpenResty at $base." >&2
+			return 1
+		}
+		if [ -z "$APP" ] || [ "$APP" = all ]; then
+			for BACKEND in vaultwarden mediawiki gitea jellyfin; do _check_online_backend "$BACKEND" || exit 1; done
+		else
+			_check_online_backend "$APP" || exit 1
 		fi
 
 		if [ -z "$APP" ] || [ "$APP" = "all" ] ; then

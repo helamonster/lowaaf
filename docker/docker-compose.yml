@@ -58,7 +58,6 @@ services:
       - mediawiki-code:/var/www/mediawiki:ro
     depends_on:
       - vaultwarden
-      - mediawiki
     networks:
       - waf-test
 
