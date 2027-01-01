@@ -5,8 +5,7 @@ const { decode } = require('@msgpack/msgpack');
 
 const base = process.env.LOWAAF_WEB_URL;
 const password = 'Local-Test-Password-2026!';
-const launch = { headless: process.env.LOWAAF_WEB_HEADFUL !== '1', args: ['--no-sandbox'] };
-if (process.env.CHROME_EXECUTABLE_PATH) launch.executablePath = process.env.CHROME_EXECUTABLE_PATH;
+const launch = require('./browser-launch')();
 const denials = [];
 
 async function waitFor(fn, description, timeout = 20000) {

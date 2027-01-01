@@ -22,10 +22,12 @@ Subcommands:
   online-test-cli [--no-reset]
                          Run bw CLI live integration tests against the Docker stack
                          (--no-reset skips VW volume wipe and reuses existing account)
-  online-test-web        Run isolated Vaultwarden web-client vault, Send, and notification tests
-  vaultwarden-release-check
+  online-test-web [--headless|--vnc] [--vnc-port PORT] [--slow-mo MS]
+                         Run isolated Vaultwarden web-client vault, Send, and notification tests
+  vaultwarden-release-check [--headless|--vnc] [--vnc-port PORT] [--slow-mo MS]
                          Run the Vaultwarden release checks on a disposable stack.
                          Missing checks are reported as skipped and cause a nonzero exit.
+                         --vnc starts a private, localhost-only read-only viewer.
   online-test-android    (not yet implemented)
   online-test-desktop    (not yet implemented)
   online-test-browser    (not yet implemented)
@@ -641,7 +643,8 @@ case "$1" in
 	;;
 
 	"online-test-web")
-		bash "$(dirname "$0")/test/web/run.sh"
+		shift
+		bash "$(dirname "$0")/test/web/run.sh" "$@"
 	;;
 
 	"vaultwarden-release-check")

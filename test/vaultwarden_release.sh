@@ -4,10 +4,9 @@ set -uo pipefail
 umask 077
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 1
-if (( $# )); then
-  echo 'Usage: bash tools.sh vaultwarden-release-check' >&2
-  exit 2
-fi
+# shellcheck source=test/web/browser-options.sh
+source "$ROOT/test/web/browser-options.sh"
+parse_browser_options "$@" || exit 2
 export LOWAAF_RELEASE_DIR
 LOWAAF_RELEASE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/lowaaf-release.XXXXXXXX") || exit 1
 chmod 700 "$LOWAAF_RELEASE_DIR"

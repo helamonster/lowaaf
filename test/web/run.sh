@@ -2,11 +2,11 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 WEB_DIR="$ROOT/test/web"
-MODE=${1:-web}
-if [[ "$MODE" != web && "$MODE" != --release-check ]] || (( $# > 1 )); then
-  echo "Usage: bash test/web/run.sh [--release-check]" >&2
-  exit 2
-fi
+MODE=web
+if [[ ${1:-} == --release-check ]]; then MODE=--release-check; shift; fi
+# shellcheck source=test/web/browser-options.sh
+source "$WEB_DIR/browser-options.sh"
+parse_browser_options "$@" || exit 2
 if [[ "$MODE" == web && ( ! -d "$WEB_DIR/node_modules/playwright" || ! -d "$WEB_DIR/node_modules/@msgpack/msgpack" ) ]]; then
   echo "Install web-test dependencies first: npm ci --prefix test/web" >&2
   exit 1
@@ -14,6 +14,11 @@ fi
 for cmd in docker node openssl curl python3; do
   command -v "$cmd" >/dev/null || { echo "Missing required command: $cmd" >&2; exit 1; }
 done
+if [[ "$LOWAAF_WEB_MODE" == vnc ]]; then
+  for cmd in Xvfb x11vnc xauth xdpyinfo; do
+    command -v "$cmd" >/dev/null || { echo "VNC mode requires $cmd." >&2; exit 1; }
+  done
+fi
 export LOWAAF_WEB_TMP
 LOWAAF_WEB_TMP=$(mktemp -d "${TMPDIR:-/tmp}/lowaaf-web.XXXXXXXX")
 export LOWAAF_WEB_PORT=${LOWAAF_WEB_PORT:-$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')}
@@ -43,12 +48,25 @@ if [[ -n "$existing" ]]; then
 fi
 export COMPOSE_PROJECT_NAME="$PROJECT"
 COMPOSE=(docker compose -p "$PROJECT" -f "$WEB_DIR/compose.yml")
+# shellcheck source=test/web/virtual-display.sh
+source "$WEB_DIR/virtual-display.sh"
+WEB_XVFB_PID=''
+WEB_VNC_PID=''
 cleanup() {
   local result=$?
   trap - EXIT
   if (( result != 0 )); then
     echo "Web tests failed; isolated test resources will be removed." >&2
   fi
+  if [[ -n "$WEB_VNC_PID" ]] && ! kill -0 "$WEB_VNC_PID" 2>/dev/null; then
+    echo 'The VNC server exited before the browser tests completed.' >&2
+    if (( result == 0 )); then result=1; fi
+  fi
+  if [[ -n "$WEB_XVFB_PID" ]] && ! kill -0 "$WEB_XVFB_PID" 2>/dev/null; then
+    echo 'The private Xvfb display exited before the browser tests completed.' >&2
+    if (( result == 0 )); then result=1; fi
+  fi
+  stop_virtual_display
   if ! "${COMPOSE[@]}" down --volumes --remove-orphans >/dev/null 2>&1; then
     echo "Failed to remove isolated Docker resources for project $PROJECT." >&2
     if (( result == 0 )); then result=1; fi
@@ -65,6 +83,7 @@ trap "exit 143" TERM
 mkdir -p "$LOWAAF_WEB_TMP"/{mail,certs}
 # The temporary directory and its synthetic messages are private to this run.
 chmod 700 "$LOWAAF_WEB_TMP"
+if [[ "$LOWAAF_WEB_MODE" == vnc ]]; then start_virtual_display; fi
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
   -keyout "$LOWAAF_WEB_TMP/certs/key.pem" -out "$LOWAAF_WEB_TMP/certs/cert.pem" >/dev/null 2>&1
 "${COMPOSE[@]}" up -d --quiet-pull

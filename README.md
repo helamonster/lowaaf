@@ -339,7 +339,7 @@ For the complete run, install Docker with Compose 2.24.4 or newer, OpenResty (`r
 
 The web suite uses Playwright to exercise the Vaultwarden 1.38.0 web vault through LOWAAF. It registers a V2 account, creates and updates a login, secure note, and card, uploads and downloads an attachment, verifies decrypted values and attachment bytes after logout and login, and moves the items to trash and permanently deletes them. It checks unrestricted and password-protected text Sends; creating, updating, and opening email-restricted text Sends; invalid credentials and unlisted recipients; and uploading and downloading an email-restricted file Send. It also opens separate authenticated web sessions, decodes SignalR notifications for item creation and update, verifies that the receiving client displays both changes without a manual reload, and checks that another account does not receive those item notifications during a short observation period. It fails if a browser request is blocked by LOWAAF.
 
-Requirements are Docker with Compose, Node.js and npm, Python 3, OpenSSL, curl, and a Chromium browser. Install the pinned Node dependency and a Playwright browser once:
+Run these commands from the repository root. The web suite requires a running Docker daemon accessible to your user, Docker Compose, Node.js 18 or newer and npm, Python 3, OpenSSL, curl, and a compatible Chromium browser. The isolated stack uses locally available or pullable container images. Install the pinned Playwright and MessagePack Node dependencies and Playwright's Chromium once:
 
 ```bash
 npm ci --prefix test/web
@@ -347,13 +347,26 @@ npx --prefix test/web playwright install chromium
 bash tools.sh online-test-web
 ```
 
+On Linux, Chromium also needs system libraries. If Playwright reports missing host dependencies, install them using `npx --prefix test/web playwright install-deps chromium` (this may require administrator privileges). Playwright's dependency installer supports selected Linux distributions; on other systems, install the reported libraries using your system's package manager.
+
 If Playwright does not provide a browser for your platform, use a compatible local Chrome or Chromium executable instead:
 
 ```bash
 CHROME_EXECUTABLE_PATH=/path/to/chrome bash tools.sh online-test-web
 ```
 
-The command creates a separate temporary Compose project, Vaultwarden database, self-signed certificate, browser contexts, and SMTP capture service. It binds a local port selected for the run, uses disposable credentials and content, and removes the project's containers, volumes, captured emails, and temporary files when it exits. It does not reset the regular test stack. Set `LOWAAF_WEB_PORT` to choose the local port, or `LOWAAF_WEB_HEADFUL=1` to show the browser on an available display.
+The command creates a separate temporary Compose project, Vaultwarden database, self-signed certificate, browser contexts, and SMTP capture service. It binds a local port selected for the run, uses disposable credentials and content, and removes the project's containers, volumes, captured emails, and temporary files when it exits. It does not reset the regular test stack. Set `LOWAAF_WEB_PORT` to choose the local HTTPS port and `LOWAAF_WEB_HTTP_PORT` to choose the HTTP port.
+
+Browser tests are headless by default. To watch them, install the host commands `Xvfb`, `x11vnc`, `xauth`, and `xdpyinfo`, and use a VNC viewer on the machine from which you will watch. On Debian/Ubuntu, the host packages are commonly named `xvfb`, `x11vnc`, `xauth`, and `x11-utils` (which provides `xdpyinfo`). Package names may differ on other distributions. Then run either command with `--vnc`:
+
+```bash
+bash tools.sh online-test-web --vnc
+bash tools.sh vaultwarden-release-check --vnc --vnc-port 5906 --slow-mo 150
+```
+
+VNC mode starts a private virtual display and a read-only VNC server bound to localhost, then stops both when the run exits. It selects the first available port starting at 5905 and prints the address; use `--vnc-port` to request a specific port. The server has no VNC password; loopback access is available to local users. From another machine, use an SSH tunnel to the printed port, for example `ssh -L 5905:127.0.0.1:5905 user@host` when port 5905 is selected. During the release check, the VNC server starts when the isolated web stack starts; browser windows appear after the earlier backend and CLI checks.
+
+VNC mode slows browser actions by 100 milliseconds by default. Use `--slow-mo 0` to disable that delay or choose another nonnegative value. The delay applies to all three browser workflows. Use `--headless` to force headless mode, including when a display mode was set in the environment. The existing `LOWAAF_WEB_HEADFUL=1` option still uses an already available display without starting VNC. `LOWAAF_WEB_MODE` (`headless`, `display`, or `vnc`), `LOWAAF_WEB_VNC_PORT`, and `LOWAAF_WEB_SLOWMO` provide environment-variable equivalents; explicit command-line options take precedence.
 
 ---
 

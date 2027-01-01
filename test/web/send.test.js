@@ -12,8 +12,7 @@ const recipient = 'recipient@example.test';
 const updated = 'updated@example.test';
 const message = 'Disposable LOWAAF Send test content';
 const wafDenials = [];
-const launch = { headless: process.env.LOWAAF_WEB_HEADFUL !== '1', args: ['--no-sandbox'] };
-if (process.env.CHROME_EXECUTABLE_PATH) launch.executablePath = process.env.CHROME_EXECUTABLE_PATH;
+const launch = require('./browser-launch')();
 
 async function waitFor(fn, label, timeout = 15000) {
   const deadline = Date.now() + timeout;
