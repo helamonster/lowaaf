@@ -56,7 +56,7 @@ else
   release_record isolated-stack FAIL
 fi
 # If stack startup or account setup fails, list every check that could not run.
-for name in accounts online-http websocket-upgrades v2-persistence device-trust android-aliases organization cli web-vault web-notifications web-sends; do
+for name in accounts online-http websocket-upgrades v2-persistence device-trust android-aliases organization cli web-vault web-authentication web-notifications web-sends; do
   if ! awk -F '\t' -v name="$name" '$1 == name { found=1 } END { exit !found }' "$LOWAAF_RELEASE_DIR/results"; then
     release_skip "$name" 'isolated stack or a prerequisite did not complete'
   fi
