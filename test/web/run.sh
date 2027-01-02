@@ -103,5 +103,6 @@ BW_EMAIL=other@example.test BW_PASSWORD='Local-Test-Password-2026!' BW_SERVER="$
   node "$ROOT/docker/vaultwarden/register.js"
 node "$WEB_DIR/vault.test.js"
 node "$WEB_DIR/authentication.test.js"
+node "$WEB_DIR/key-rotation.test.js"
 node "$WEB_DIR/notifications.test.js"
 node "$WEB_DIR/send.test.js"

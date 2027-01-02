@@ -23,7 +23,7 @@ Subcommands:
                          Run bw CLI live integration tests against the Docker stack
                          (--no-reset skips VW volume wipe and reuses existing account)
   online-test-web [--headless|--vnc] [--vnc-port PORT] [--slow-mo MS]
-                         Run isolated Vaultwarden web-client vault, authentication, Send, and notification tests
+                         Run isolated Vaultwarden web-client vault, authentication, key rotation, Send, and notification tests
   vaultwarden-release-check [--headless|--vnc] [--vnc-port PORT] [--slow-mo MS]
                          Run the Vaultwarden release checks on a disposable stack.
                          Missing checks are reported as skipped and cause a nonzero exit.
